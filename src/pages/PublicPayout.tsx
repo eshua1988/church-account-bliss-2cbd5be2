@@ -1569,7 +1569,7 @@ const PublicPayout = () => {
 
   const handleSubmit = async () => {
     if (!token) return;
-    if (!continuingPayout && !isPositiveAmount(formData.amount)) {
+    if (!isPositiveAmount(formData.amount)) {
       toast({ title: 'Проверьте сумму', description: 'Введите сумму больше нуля.', variant: 'destructive' });
       return;
     }
@@ -1622,6 +1622,9 @@ const PublicPayout = () => {
             token,
             transactionId: continuingPayout.id,
             submitterName: exactSubmitterName,
+            updatedAmount: parseFloat(formData.amount),
+            updatedCurrency: formData.currency,
+            updatedAmountInWords: formData.amountInWords,
           },
         }), 120000);
 
@@ -2520,6 +2523,34 @@ const PublicPayout = () => {
 
                 <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
                   Данные ордера и подписи получателя и кассира сохранены. В PDF будут добавлены только новые чеки.
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label>{t.amount} *</Label>
+                    <div className="flex gap-2">
+                      <Select value={formData.currency} onValueChange={(value) => handleInputChange('currency', value)}>
+                        <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {currencies.map(currency => <SelectItem key={currency.value} value={currency.value}>{currency.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        type="number"
+                        inputMode="decimal"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={formData.amount}
+                        onChange={(event) => handleInputChange('amount', event.target.value)}
+                        className="flex-1"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>{t.amountInWords}</Label>
+                    <Input value={formData.amountInWords} readOnly className="bg-muted/50" />
+                  </div>
                 </div>
 
                 {false && (
