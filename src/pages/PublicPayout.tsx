@@ -16,7 +16,8 @@ import { Switch } from '@/components/ui/switch';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
 import jsPDF from 'jspdf';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 import { ROBOTO_FONT_BASE64 } from '@/lib/robotoFont';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
@@ -1488,13 +1489,121 @@ const PublicPayout = () => {
   // A continued payout must never recreate its voucher: doing that would replace
   // the recipient and cashier signatures stored in the original PDF.  Instead,
   // retain every existing page and append only the newly selected receipts.
-  const appendAttachmentsToExistingPdf = async (existingPdfUrl: string) => {
+  const appendAttachmentsToExistingPdf = async (
+    existingPdfUrl: string,
+    amount: string,
+    currency: string,
+    amountInWords: string,
+  ) => {
     const response = await fetch(existingPdfUrl);
     if (!response.ok) {
       throw new Error('Не удалось загрузить исходный PDF ордера. Попробуйте ещё раз.');
     }
 
-    const mergedDocument = await PDFDocument.load(await response.arrayBuffer());
+    const sourceBytes = new Uint8Array(await response.arrayBuffer());
+    const mergedDocument = await PDFDocument.load(sourceBytes);
+
+    // The first page is the signed voucher.  When its amount is corrected while
+    // receipts are being added, update the printed fields too instead of leaving
+    // the old value in the stored PDF.  Everything else on the page (including
+    // both signatures) stays untouched.
+    const firstPage = mergedDocument.getPage(0);
+    if (firstPage) {
+      const { width: pageWidth, height: pageHeight } = firstPage.getSize();
+      const mmX = pageWidth / 210;
+      const mmY = pageHeight / 297;
+      const currencySymbol = currencies.find((item) => item.value === currency)?.label || currency;
+      const fontBytes = Uint8Array.from(atob(ROBOTO_FONT_BASE64), (character) => character.charCodeAt(0));
+
+      mergedDocument.registerFontkit(fontkit);
+      const roboto = await mergedDocument.embedFont(fontBytes);
+
+      // Amount is always in the compact table at the top-right of a voucher.
+      const amountTableX = 110 * mmX;
+      const amountTableBottom = pageHeight - 55 * mmY;
+      firstPage.drawRectangle({
+        x: amountTableX + 0.7 * mmX,
+        y: amountTableBottom + 0.7 * mmY,
+        width: 80 * mmX - 1.4 * mmX,
+        height: 10 * mmY - 1.4 * mmY,
+        color: rgb(1, 1, 1),
+      });
+      firstPage.drawText(`Kwota (${currency})`, {
+        x: amountTableX + 3 * mmX,
+        y: pageHeight - 53 * mmY,
+        size: 10,
+        font: roboto,
+        color: rgb(0, 0, 0),
+      });
+      firstPage.drawText(`${currencySymbol} ${amount}`, {
+        x: amountTableX + 48 * mmX,
+        y: pageHeight - 53 * mmY,
+        size: 10,
+        font: roboto,
+        color: rgb(0, 0, 0),
+      });
+
+      // The amount-in-words row has variable height.  Read its position (and the
+      // following signature row) from the original PDF text so this also works
+      // for long descriptions and different languages.
+      try {
+        const originalPdf = await pdfjsLib.getDocument({ data: sourceBytes.slice() }).promise;
+        const textContent = await (await originalPdf.getPage(1)).getTextContent();
+        const textItems = textContent.items as Array<{ str: string; transform: number[] }>;
+        const wordsLabel = textItems.find((item) => item.str.trim().toLowerCase() === 'kwota słownie');
+        const recipientSignatureLabel = textItems.find((item) => item.str.trim().toLowerCase() === 'podpis odbiorcy:');
+        await originalPdf.destroy();
+
+        if (wordsLabel && recipientSignatureLabel) {
+          const wordsBaseline = wordsLabel.transform[5];
+          const signatureBaseline = recipientSignatureLabel.transform[5];
+          const wordsValueX = 70 * mmX;
+          const wordsRight = 190 * mmX;
+          const clearBottom = signatureBaseline + 10 * mmY;
+          const clearTop = wordsBaseline + 4 * mmY;
+
+          if (clearTop > clearBottom) {
+            firstPage.drawRectangle({
+              x: wordsValueX + 0.7 * mmX,
+              y: clearBottom,
+              width: wordsRight - wordsValueX - 1.4 * mmX,
+              height: clearTop - clearBottom,
+              color: rgb(1, 1, 1),
+            });
+
+            const maxWidth = wordsRight - wordsValueX - 6 * mmX;
+            const words = amountInWords.trim().split(/\s+/).filter(Boolean);
+            const lines: string[] = [];
+            let line = '';
+            for (const word of words) {
+              const candidate = line ? `${line} ${word}` : word;
+              if (line && roboto.widthOfTextAtSize(candidate, 10) > maxWidth) {
+                lines.push(line);
+                line = word;
+              } else {
+                line = candidate;
+              }
+            }
+            if (line) lines.push(line);
+
+            lines.forEach((text, index) => {
+              firstPage.drawText(text, {
+                x: wordsValueX + 3 * mmX,
+                y: wordsBaseline - index * 6 * mmY,
+                size: 10,
+                font: roboto,
+                color: rgb(0, 0, 0),
+              });
+            });
+          }
+        }
+      } catch (error) {
+        // Updating the numeric amount is still safe if a legacy PDF cannot be
+        // parsed by PDF.js; do not block receipt upload because of that.
+        console.warn('Could not update amount in words in the existing PDF', error);
+      }
+    }
+
     const photoAttachments = attachedImages.filter((item) => !item.isFromPdf);
 
     if (photoAttachments.length > 0) {
@@ -1615,7 +1724,12 @@ const PublicPayout = () => {
           throw new Error('У исходного ордера не найден PDF. Добавить чек без замены подписей невозможно.');
         }
 
-        const updatedPdfBlob = await appendAttachmentsToExistingPdf(continuingPayout.pdfUrl);
+        const updatedPdfBlob = await appendAttachmentsToExistingPdf(
+          continuingPayout.pdfUrl,
+          formData.amount,
+          formData.currency,
+          formData.amountInWords,
+        );
 
         const updateResult = await withTimeout(invokePublicFunction('add-images-to-payout', {
           body: {
