@@ -223,6 +223,7 @@ const NotificationCard = ({
   const currency = notification.metadata?.currency as string | undefined;
   const imagesSkipped = notification.metadata?.images_skipped as boolean | undefined;
   const attachmentsAdded = Boolean(notification.metadata?.attachments_added);
+  const movedToExpenses = Boolean(notification.metadata?.moved_to_expenses);
   const addedReceiptCount = Math.max(0, Number(notification.metadata?.receipt_count) || 0);
   const baseUrl = window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '');
   const payoutUrl = payoutToken
@@ -234,7 +235,7 @@ const NotificationCard = ({
     1 + // delete — always
     (!notification.is_read ? 1 : 0) + // mark as read
     (isRuleRequest ? 2 : 0) +
-    (onAddToTransaction && !transactionId ? 1 : 0) +
+    (onAddToTransaction && !transactionId && !movedToExpenses ? 1 : 0) +
     (imagesSkipped && payoutUrl ? 1 : 0) +
     ((pdfPath || transactionId) ? 1 : 0) +
     (onArchive && !isArchived && (pdfPath || transactionId) ? 1 : 0) +
@@ -330,7 +331,7 @@ const NotificationCard = ({
           Кассир
         </Button>
       )}
-      {onAddToTransaction && !transactionId && !isRuleRequest && (
+      {onAddToTransaction && !transactionId && !movedToExpenses && !isRuleRequest && (
         <Button
           variant="outline"
           size="sm"
@@ -451,7 +452,7 @@ const NotificationCard = ({
             <span className="text-[11px] font-medium leading-none">Кассир</span>
           </button>
         )}
-        {onAddToTransaction && !transactionId && !isRuleRequest && (
+        {onAddToTransaction && !transactionId && !movedToExpenses && !isRuleRequest && (
           <button
             className="flex flex-col items-center justify-center gap-1 text-white bg-blue-600 active:bg-blue-700"
             style={{ width: `${BTN_W}px` }}
@@ -1680,6 +1681,34 @@ export const NotificationsPage = () => {
   // Directly save transaction from notification metadata — no dialog
   const handleAddToTransaction = async (notification: Notification) => {
     const meta = notification.metadata;
+    // After receipts are uploaded, “Переместить” only changes the inbox tab.
+    // Do not create a financial transaction: the user may want to keep the PDF
+    // in Expenses for review without changing the accounting balance.
+    if (meta?.attachments_added) {
+      setSavingId(notification.id);
+      try {
+        const { error } = await supabase
+          .from('notifications')
+          .update({
+            metadata: {
+              ...(meta ?? {}),
+              images_skipped: false,
+              moved_to_expenses: true,
+            },
+          })
+          .eq('id', notification.id);
+        if (error) throw error;
+        await refetchNotifications();
+        toast({ title: 'Уведомление перемещено в расходы', description: 'Сумма не добавлена в учёт расходов.' });
+      } catch (error) {
+        console.error(error);
+        toast({ title: 'Ошибка', description: 'Не удалось переместить уведомление', variant: 'destructive' });
+      } finally {
+        setSavingId(null);
+      }
+      return;
+    }
+
     const amount = meta?.amount;
     const currency = (meta?.currency as Currency) ?? 'PLN';
     if (!amount) {
