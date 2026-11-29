@@ -765,6 +765,49 @@ export const NotificationsPage = () => {
     canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
   };
 
+  const fillCashierFromProfile = async () => {
+    try {
+      // Read the account again so a profile edited on another device is used
+      // without requiring the user to restart the application.
+      const { data, error } = await supabase.auth.getUser();
+      if (error) throw error;
+      const profile = data.user || user;
+      const name = String(profile?.user_metadata?.display_name || profile?.email || '').trim();
+      const signature = String(profile?.user_metadata?.signature || '');
+      if (!name || !signature) {
+        toast({
+          title: 'Нет сохранённой подписи',
+          description: 'Добавьте имя и подпись в настройках профиля, затем сохраните профиль.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      setCashierName(name);
+      const canvas = cashierSignatureRef.current;
+      const context = canvas?.getContext('2d');
+      if (!canvas || !context) return;
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('Не удалось загрузить сохранённую подпись'));
+        image.src = signature;
+      });
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      const padding = 16;
+      const scale = Math.min((canvas.width - padding * 2) / image.width, (canvas.height - padding * 2) / image.height, 1);
+      const width = image.width * scale;
+      const height = image.height * scale;
+      context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+    } catch (error) {
+      toast({
+        title: 'Не удалось добавить подпись',
+        description: error instanceof Error ? error.message : String(error),
+        variant: 'destructive',
+      });
+    }
+  };
+
   const cashierPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
@@ -2391,8 +2434,12 @@ export const NotificationsPage = () => {
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-4">
               <Label htmlFor="deposit-cashier-name">Кассир - Имя Фамилия</Label>
-              {depositReceipts.length > 1 && (
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void fillCashierFromProfile()}>
+                  Из профиля
+                </Button>
+                {depositReceipts.length > 1 && (
+                  <div className="flex items-center gap-2">
                   <Label htmlFor="sign-all-deposit-receipts" className="cursor-pointer text-xs text-muted-foreground">
                     Подписать все квитанции
                   </Label>
@@ -2401,8 +2448,9 @@ export const NotificationsPage = () => {
                     checked={signAllDepositReceipts}
                     onCheckedChange={setSignAllDepositReceipts}
                   />
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
             </div>
             <Input
               id="deposit-cashier-name"
