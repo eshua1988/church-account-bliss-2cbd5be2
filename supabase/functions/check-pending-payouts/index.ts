@@ -240,6 +240,9 @@ Deno.serve(async (req) => {
           bank_account: (meta.bank_account as string) || null,
           created_at: n.created_at,
           pdfUrl: null as string | null,
+          // Existing orders keep the previous behaviour (editable) until an
+          // owner explicitly turns this option off in the notification.
+          can_edit_amount: meta.allow_amount_edit_on_receipt_upload !== false,
           source: 'notification',  // marker to distinguish from transaction-based
         };
       });

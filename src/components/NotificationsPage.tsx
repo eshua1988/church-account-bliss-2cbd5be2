@@ -648,6 +648,7 @@ export const NotificationsPage = () => {
   const [archiveTarget, setArchiveTarget] = useState<Notification | null>(null);
   const [departmentTarget, setDepartmentTarget] = useState<Notification | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState('');
+  const [allowAmountEditOnReceiptUpload, setAllowAmountEditOnReceiptUpload] = useState(true);
   const [depositPdfTarget, setDepositPdfTarget] = useState<Notification | null>(null);
   const [depositDetailsTarget, setDepositDetailsTarget] = useState<Notification | null>(null);
   const [depositReceiptDrafts, setDepositReceiptDrafts] = useState<Array<{ amount: string; currency: DepositCurrency; customCurrency: string }>>([]);
@@ -1407,6 +1408,7 @@ export const NotificationsPage = () => {
         ...(departmentTarget.metadata || {}),
         department_name: selectedDepartment,
         pdf_path: pdfPath,
+        allow_amount_edit_on_receipt_upload: allowAmountEditOnReceiptUpload,
       };
       const { error } = await supabase
         .from('notifications')
@@ -2258,6 +2260,9 @@ export const NotificationsPage = () => {
                                   || '',
                                 ),
                               );
+                              setAllowAmountEditOnReceiptUpload(
+                                notification.metadata?.allow_amount_edit_on_receipt_upload !== false,
+                              );
                             }}
                             disabled={savingId === notification.id}
                             aria-label="Изменить PDF"
@@ -2293,6 +2298,9 @@ export const NotificationsPage = () => {
                     || deptMap[item.metadata?.transaction_id as string]
                     || '',
                   ),
+                );
+                setAllowAmountEditOnReceiptUpload(
+                  item.metadata?.allow_amount_edit_on_receipt_upload !== false,
                 );
               }}
               onEditDepositPdf={openDepositPdfEditor}
@@ -2514,6 +2522,7 @@ export const NotificationsPage = () => {
           if (!open) {
             setDepartmentTarget(null);
             setSelectedDepartment('');
+            setAllowAmountEditOnReceiptUpload(true);
           }
         }}
       >
@@ -2538,6 +2547,22 @@ export const NotificationsPage = () => {
                 ))}
             </SelectContent>
           </Select>
+          <div className="space-y-3 rounded-md border p-3">
+            <Label className="text-sm font-medium">Сумма</Label>
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id="allow-amount-edit-on-receipt-upload"
+                checked={allowAmountEditOnReceiptUpload}
+                onCheckedChange={(checked) => setAllowAmountEditOnReceiptUpload(checked === true)}
+              />
+              <Label
+                htmlFor="allow-amount-edit-on-receipt-upload"
+                className="cursor-pointer text-sm font-normal leading-snug"
+              >
+                Разрешить автору ордера без вложений видеть и редактировать сумму при добавлении файлов
+              </Label>
+            </div>
+          </div>
           <Button
             className="gap-2"
             onClick={saveNotificationDepartment}

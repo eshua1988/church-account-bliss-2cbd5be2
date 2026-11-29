@@ -591,11 +591,13 @@ const PublicPayout = () => {
     bank_account?: string | null;
     created_at: string;
     pdfUrl?: string | null;
+    can_edit_amount?: boolean;
   }
   const [pendingPayouts, setPendingPayouts] = useState<PendingPayout[]>([]);
   const [showPendingSelection, setShowPendingSelection] = useState(false);
   const [continuingPayout, setContinuingPayout] = useState<PendingPayout | null>(null);
   const [isAddingImages, setIsAddingImages] = useState(false);
+  const canEditContinuingAmount = continuingPayout?.can_edit_amount !== false;
   
   // Navigation history: tracks where user came from for proper back navigation
   type NavigationScreen = 'login' | 'choice' | 'pending' | 'form' | 'continuing';
@@ -1494,6 +1496,7 @@ const PublicPayout = () => {
     amount: string,
     currency: string,
     amountInWords: string,
+    shouldUpdateAmount: boolean,
   ) => {
     const response = await fetch(existingPdfUrl);
     if (!response.ok) {
@@ -1508,7 +1511,7 @@ const PublicPayout = () => {
     // the old value in the stored PDF.  Everything else on the page (including
     // both signatures) stays untouched.
     const firstPage = mergedDocument.getPage(0);
-    if (firstPage) {
+    if (firstPage && shouldUpdateAmount) {
       const { width: pageWidth, height: pageHeight } = firstPage.getSize();
       const mmX = pageWidth / 210;
       const mmY = pageHeight / 297;
@@ -1729,6 +1732,7 @@ const PublicPayout = () => {
           formData.amount,
           formData.currency,
           formData.amountInWords,
+          canEditContinuingAmount,
         );
 
         const updateResult = await withTimeout(invokePublicFunction('add-images-to-payout', {
@@ -1736,9 +1740,11 @@ const PublicPayout = () => {
             token,
             transactionId: continuingPayout.id,
             submitterName: exactSubmitterName,
-            updatedAmount: parseFloat(formData.amount),
-            updatedCurrency: formData.currency,
-            updatedAmountInWords: formData.amountInWords,
+            ...(canEditContinuingAmount ? {
+              updatedAmount: parseFloat(formData.amount),
+              updatedCurrency: formData.currency,
+              updatedAmountInWords: formData.amountInWords,
+            } : {}),
             attachmentsCount: new Set(attachedImages.map(item => item.file)).size,
           },
         }), 120000);
@@ -2640,33 +2646,35 @@ const PublicPayout = () => {
                   Данные ордера и подписи получателя и кассира сохранены. В PDF будут добавлены только новые чеки.
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label>{t.amount} *</Label>
-                    <div className="flex gap-2">
-                      <Select value={formData.currency} onValueChange={(value) => handleInputChange('currency', value)}>
-                        <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {currencies.map(currency => <SelectItem key={currency.value} value={currency.value}>{currency.label}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                      <Input
-                        type="number"
-                        inputMode="decimal"
-                        min="0.01"
-                        step="0.01"
-                        placeholder="0.00"
-                        value={formData.amount}
-                        onChange={(event) => handleInputChange('amount', event.target.value)}
-                        className="flex-1"
-                      />
+                {canEditContinuingAmount && (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>{t.amount} *</Label>
+                      <div className="flex gap-2">
+                        <Select value={formData.currency} onValueChange={(value) => handleInputChange('currency', value)}>
+                          <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {currencies.map(currency => <SelectItem key={currency.value} value={currency.value}>{currency.label}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          type="number"
+                          inputMode="decimal"
+                          min="0.01"
+                          step="0.01"
+                          placeholder="0.00"
+                          value={formData.amount}
+                          onChange={(event) => handleInputChange('amount', event.target.value)}
+                          className="flex-1"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t.amountInWords}</Label>
+                      <Input value={formData.amountInWords} readOnly className="bg-muted/50" />
                     </div>
                   </div>
-                  <div className="space-y-2">
-                    <Label>{t.amountInWords}</Label>
-                    <Input value={formData.amountInWords} readOnly className="bg-muted/50" />
-                  </div>
-                </div>
+                )}
 
                 {false && (
                   <>

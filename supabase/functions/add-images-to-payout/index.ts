@@ -113,6 +113,7 @@ Deno.serve(async (req) => {
       const metaWithoutPushState = { ...meta };
       delete metaWithoutPushState.push_sent_at;
       delete metaWithoutPushState.push_sent_count;
+      const canEditAmount = meta.allow_amount_edit_on_receipt_upload !== false;
 
       // Update metadata fields from the form (amount, date, etc.) — user may have edited them
       const updatedMeta: Record<string, unknown> = {
@@ -127,10 +128,10 @@ Deno.serve(async (req) => {
       };
       if (body.updatedBasis !== undefined) updatedMeta['basis'] = body.updatedBasis;
       if (body.updatedIssuedTo !== undefined) updatedMeta['issued_to'] = body.updatedIssuedTo;
-      if (body.updatedAmountInWords !== undefined) updatedMeta['amount_in_words'] = body.updatedAmountInWords;
+      if (canEditAmount && body.updatedAmountInWords !== undefined) updatedMeta['amount_in_words'] = body.updatedAmountInWords;
       if (body.updatedDate !== undefined) updatedMeta['date'] = body.updatedDate;
-      if (body.updatedAmount !== undefined) updatedMeta['amount'] = body.updatedAmount;
-      if (body.updatedCurrency !== undefined) updatedMeta['currency'] = body.updatedCurrency;
+      if (canEditAmount && body.updatedAmount !== undefined) updatedMeta['amount'] = body.updatedAmount;
+      if (canEditAmount && body.updatedCurrency !== undefined) updatedMeta['currency'] = body.updatedCurrency;
       if (body.updatedDecisionNumber !== undefined) updatedMeta['decision_number'] = body.updatedDecisionNumber;
       if (body.updatedDepartmentName !== undefined) updatedMeta['department_name'] = body.updatedDepartmentName;
       if (body.updatedCategoryId !== undefined) updatedMeta['category_id'] = body.updatedCategoryId;
