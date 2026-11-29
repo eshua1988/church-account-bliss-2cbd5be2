@@ -153,6 +153,9 @@ const NotificationCard = ({
   const isSaving = savingId === notification.id;
   const isRuleRequest = isRuleRequestNotification(notification);
   const isDeposit = notification.type === 'deposit' || notification.metadata?.document_type === 'deposit';
+  // A signed payout must no longer offer the cashier-signature action. The
+  // signature editor can still be reached before the first signature is saved.
+  const canSignAsCashier = !Boolean(notification.metadata?.cashier_signed);
   const receiptCount = Math.max(
     1,
     Number(notification.metadata?.receipt_count)
@@ -229,7 +232,7 @@ const NotificationCard = ({
     (onArchive && !isArchived && (pdfPath || transactionId) ? 1 : 0) +
     (onChangeDepartment && notification.type === 'payout' && !isRuleRequest ? 1 : 0) +
     (onEditDepositDetails && isDeposit && !isRuleRequest ? 1 : 0) +
-    (onEditDepositPdf && (isDeposit || notification.type === 'payout') && !isRuleRequest ? 1 : 0);
+    (onEditDepositPdf && canSignAsCashier && (isDeposit || notification.type === 'payout') && !isRuleRequest ? 1 : 0);
   const SWIPE_MAX = mobileButtonCount * BTN_W;
   const SWIPE_THRESHOLD = 50;
 
@@ -307,7 +310,7 @@ const NotificationCard = ({
           PDF
         </Button>
       )}
-      {onEditDepositPdf && (isDeposit || notification.type === 'payout') && !isRuleRequest && (
+      {onEditDepositPdf && canSignAsCashier && (isDeposit || notification.type === 'payout') && !isRuleRequest && (
         <Button
           variant="outline"
           size="sm"
@@ -429,7 +432,7 @@ const NotificationCard = ({
             <span className="text-[11px] font-medium leading-none">PDF</span>
           </button>
         )}
-        {onEditDepositPdf && (isDeposit || notification.type === 'payout') && !isRuleRequest && (
+        {onEditDepositPdf && canSignAsCashier && (isDeposit || notification.type === 'payout') && !isRuleRequest && (
           <button
             className="flex flex-col items-center justify-center gap-1 text-white bg-violet-600 active:bg-violet-700"
             style={{ width: `${BTN_W}px` }}
