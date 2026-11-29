@@ -153,9 +153,15 @@ const NotificationCard = ({
   const isSaving = savingId === notification.id;
   const isRuleRequest = isRuleRequestNotification(notification);
   const isDeposit = notification.type === 'deposit' || notification.metadata?.document_type === 'deposit';
-  // A signed payout must no longer offer the cashier-signature action. The
-  // signature editor can still be reached before the first signature is saved.
-  const canSignAsCashier = !Boolean(notification.metadata?.cashier_signed);
+  const receipts = Array.isArray(notification.metadata?.receipts)
+    ? notification.metadata.receipts as Array<Record<string, unknown>>
+    : [];
+  // Payouts (including items without attachments) keep this flag on the
+  // notification. Income receipts keep it inside each receipt. Hide the
+  // action when the entire document has been signed.
+  const cashierSigned = Boolean(notification.metadata?.cashier_signed)
+    || (isDeposit && receipts.length > 0 && receipts.every(receipt => Boolean(receipt.cashier_signed)));
+  const canSignAsCashier = !cashierSigned;
   const receiptCount = Math.max(
     1,
     Number(notification.metadata?.receipt_count)
