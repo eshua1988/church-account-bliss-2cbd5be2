@@ -116,7 +116,11 @@ Deno.serve(async (req) => {
       // Update metadata fields from the form (amount, date, etc.) — user may have edited them
       const updatedMeta: Record<string, unknown> = {
         ...metaWithoutPushState,
-        images_skipped: false,
+        // Keep this document in the "without attachments" queue until the
+        // owner explicitly moves it to Expenses. That also leaves it available
+        // on the public link for adding more receipts later.
+        images_skipped: true,
+        attachments_added: true,
       };
       if (body.updatedBasis !== undefined) updatedMeta['basis'] = body.updatedBasis;
       if (body.updatedIssuedTo !== undefined) updatedMeta['issued_to'] = body.updatedIssuedTo;

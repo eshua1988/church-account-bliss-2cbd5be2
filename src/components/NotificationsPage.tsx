@@ -222,6 +222,7 @@ const NotificationCard = ({
   const amount = notification.metadata?.amount as number | undefined;
   const currency = notification.metadata?.currency as string | undefined;
   const imagesSkipped = notification.metadata?.images_skipped as boolean | undefined;
+  const attachmentsAdded = Boolean(notification.metadata?.attachments_added);
   const baseUrl = window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '');
   const payoutUrl = payoutToken
     ? `${baseUrl}/payout/${payoutToken}?name=${encodeURIComponent(issuedTo || '')}`
@@ -337,7 +338,7 @@ const NotificationCard = ({
           disabled={isSaving}
         >
           {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlusCircle className="h-3 w-3" />}
-          {isSaving ? '...' : 'В расход'}
+          {isSaving ? '...' : attachmentsAdded ? 'Переместить' : 'В расход'}
         </Button>
       )}
       {isRuleRequest && onApproveRuleRequest && (
@@ -457,7 +458,7 @@ const NotificationCard = ({
             disabled={isSaving}
           >
             {isSaving ? <Loader2 className="h-5 w-5 animate-spin" /> : <PlusCircle className="h-5 w-5" />}
-            <span className="text-[11px] font-medium leading-none">В расход</span>
+            <span className="text-[11px] font-medium leading-none">{attachmentsAdded ? 'Переместить' : 'В расход'}</span>
           </button>
         )}
         {isRuleRequest && onApproveRuleRequest && (
@@ -539,6 +540,7 @@ const NotificationCard = ({
           'p-4 rounded-xl border transition-colors duration-200 hover:shadow-md bg-card',
           selected
             ? 'border-primary ring-2 ring-primary/30'
+            : attachmentsAdded && imagesSkipped ? 'border-destructive/70 bg-destructive/5 border-l-4 border-l-destructive'
             : !notification.is_read ? 'border-primary/40 border-l-4 border-l-primary' : 'border-border'
         )}
         style={{
@@ -1719,7 +1721,7 @@ export const NotificationsPage = () => {
       if (saved?.id) {
         await supabase
           .from('notifications')
-          .update({ metadata: { ...(meta ?? {}), transaction_id: saved.id } })
+          .update({ metadata: { ...(meta ?? {}), transaction_id: saved.id, images_skipped: false, attachments_added: false } })
           .eq('id', notification.id);
       }
 
