@@ -19,6 +19,7 @@ interface AddImagesRequest {
   updatedDecisionNumber?: string;
   updatedDepartmentName?: string;
   updatedCategoryId?: string | null;
+  attachmentsCount?: number;
 }
 
 async function sendPushNotification(supabaseUrl: string, serviceKey: string, notificationId: string) {
@@ -121,6 +122,8 @@ Deno.serve(async (req) => {
         // on the public link for adding more receipts later.
         images_skipped: true,
         attachments_added: true,
+        receipt_count: Math.max(0, Number(metaWithoutPushState.receipt_count) || 0)
+          + Math.max(0, Number(body.attachmentsCount) || 0),
       };
       if (body.updatedBasis !== undefined) updatedMeta['basis'] = body.updatedBasis;
       if (body.updatedIssuedTo !== undefined) updatedMeta['issued_to'] = body.updatedIssuedTo;

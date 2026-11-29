@@ -1625,6 +1625,7 @@ const PublicPayout = () => {
             updatedAmount: parseFloat(formData.amount),
             updatedCurrency: formData.currency,
             updatedAmountInWords: formData.amountInWords,
+            attachmentsCount: new Set(attachedImages.map(item => item.file)).size,
           },
         }), 120000);
 

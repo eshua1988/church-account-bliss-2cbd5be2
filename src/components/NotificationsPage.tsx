@@ -223,6 +223,7 @@ const NotificationCard = ({
   const currency = notification.metadata?.currency as string | undefined;
   const imagesSkipped = notification.metadata?.images_skipped as boolean | undefined;
   const attachmentsAdded = Boolean(notification.metadata?.attachments_added);
+  const addedReceiptCount = Math.max(0, Number(notification.metadata?.receipt_count) || 0);
   const baseUrl = window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '');
   const payoutUrl = payoutToken
     ? `${baseUrl}/payout/${payoutToken}?name=${encodeURIComponent(issuedTo || '')}`
@@ -597,8 +598,9 @@ const NotificationCard = ({
 
         {/* Bottom row: date | action buttons (desktop only) */}
         <div className="flex items-end justify-between mt-3 gap-2">
-          <p className="text-xs text-muted-foreground flex-shrink-0">
+          <p className="flex items-center gap-3 text-xs text-muted-foreground flex-shrink-0">
             {format(new Date(notification.created_at), 'dd.MM.yyyy HH:mm')}
+            {attachmentsAdded && <span className="font-medium text-destructive">Чек: {addedReceiptCount}</span>}
           </p>
           {/* Desktop buttons — hidden on mobile (use swipe instead) */}
           <div className="hidden sm:flex items-center gap-1.5 flex-wrap justify-end">
