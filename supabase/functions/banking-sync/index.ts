@@ -70,12 +70,13 @@ const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = f
     .order('created_at', { ascending: false }), normalizedYears)
   if (!allTransactions) transactionsQuery = transactionsQuery.range(start, start + 99)
 
-  // The summary table stores totals for all years. For a selected period,
-  // calculate totals from only the requested rows so the balance matches the list.
+  // The summary table stores totals for all years. For a selected period use a
+  // database aggregate; returning every row here can exceed the Edge timeout.
   const totalsQuery = normalizedYears.length
-    ? applyYearFilter(db.from('transactions')
-      .select('currency, type, amount')
-      .eq('user_id', userId), normalizedYears)
+    ? db.rpc('get_transaction_currency_totals_for_years', {
+      p_user_id: userId,
+      p_years: normalizedYears,
+    })
     : db.from('transaction_currency_summaries')
       .select('currency, income, expense, transaction_count')
       .eq('user_id', userId)
@@ -92,17 +93,7 @@ const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = f
   if (totalsResult.error) throw totalsResult.error
   if (categoriesResult.error) throw categoriesResult.error
 
-  const currencyTotals = normalizedYears.length
-    ? Object.values((totalsResult.data || []).reduce((totals, row) => {
-      const currency = row.currency
-      const total = totals[currency] || { currency, income: 0, expense: 0, transaction_count: 0 }
-      if (row.type === 'income') total.income += Number(row.amount) || 0
-      if (row.type === 'expense') total.expense += Number(row.amount) || 0
-      total.transaction_count += 1
-      totals[currency] = total
-      return totals
-    }, {}))
-    : (totalsResult.data || [])
+  const currencyTotals = totalsResult.data || []
 
   return {
     transactions: transactionsResult.data || [],
