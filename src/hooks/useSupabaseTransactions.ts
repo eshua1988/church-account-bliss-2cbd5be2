@@ -68,7 +68,7 @@ const mapDbToTransaction = (dbTx: DbTransaction): Transaction => ({
   comment: dbTx.comment || undefined,
 });
 
-export const useSupabaseTransactions = () => {
+export const useSupabaseTransactions = (selectedYears: number[] = []) => {
   const { user, session } = useAuth();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -122,7 +122,7 @@ export const useSupabaseTransactions = () => {
       // Read dashboard data through the Edge Function. On affected devices the
       // browser's direct PostgREST connections stall, while the authenticated
       // Edge Function path remains responsive (as bank sync already does).
-      const data = await loadDashboardData(user.id, session.access_token, { offset: append ? offset : 0 });
+      const data = await loadDashboardData(user.id, session.access_token, { offset: append ? offset : 0, years: selectedYears });
       applyDashboardSnapshot(data, append);
     } catch (err) {
       // Realtime fallback retries in the background. Keep a temporary mobile
@@ -134,7 +134,7 @@ export const useSupabaseTransactions = () => {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [user, session, applyDashboardSnapshot]);
+  }, [user, session, applyDashboardSnapshot, selectedYears]);
 
   const loadMore = useCallback(
     () => fetchTransactions(true, transactions.length),
@@ -144,9 +144,9 @@ export const useSupabaseTransactions = () => {
   // Exports must not be limited by the paged list shown in the interface.
   const getAllTransactions = useCallback(async (): Promise<Transaction[]> => {
     if (!session?.access_token) return [];
-    const data = await loadDashboardData(user?.id || session.user.id, session.access_token, { allTransactions: true });
+    const data = await loadDashboardData(user?.id || session.user.id, session.access_token, { allTransactions: true, years: selectedYears });
     return ((data.transactions || []) as DbTransaction[]).map(mapDbToTransaction);
-  }, [session]);
+  }, [session, selectedYears]);
 
   // Realtime keeps active devices in sync. Poll only when its channel cannot
   // connect, rather than continually duplicating successful realtime traffic.

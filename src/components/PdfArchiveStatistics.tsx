@@ -15,6 +15,7 @@ import { useAuth } from '@/contexts/AuthContext';
 interface PdfArchiveStatisticsProps {
   categories: { id: string; name: string; type: string }[];
   getCategoryName: (id: string) => string;
+  selectedYears?: number[];
 }
 
 const currencies: Currency[] = ['PLN', 'USD', 'EUR', 'UAH', 'RUB', 'BYN'];
@@ -22,7 +23,7 @@ const currencies: Currency[] = ['PLN', 'USD', 'EUR', 'UAH', 'RUB', 'BYN'];
 const asCurrency = (value: unknown): Currency =>
   currencies.includes(value as Currency) ? value as Currency : 'PLN';
 
-export const PdfArchiveStatistics = ({ categories, getCategoryName }: PdfArchiveStatisticsProps) => {
+export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYears = [] }: PdfArchiveStatisticsProps) => {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -50,7 +51,14 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName }: PdfArchive
     })();
     return () => { cancelled = true; };
   }, [user]);
-  const archiveTransactions = useMemo<Transaction[]>(() => entries.map(entry => {
+  const archiveTransactions = useMemo<Transaction[]>(() => entries
+    .filter(entry => {
+      if (!selectedYears.length) return false;
+      const date = new Date(entry.document_date);
+      const year = Number.isNaN(date.getTime()) ? new Date(entry.created_at).getFullYear() : date.getFullYear();
+      return selectedYears.includes(year);
+    })
+    .map(entry => {
     const date = new Date(entry.document_date);
     const basis = entry.basis || entry.department_name || 'Архивный PDF';
     return {
@@ -67,7 +75,7 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName }: PdfArchive
       departmentName: entry.department_name || basis,
       comment: 'PDF-архив',
     };
-  }), [entries]);
+  }), [entries, selectedYears]);
 
   const protocolTransactions = useMemo(() => {
     const ids = new Set(protocolSourceIds);

@@ -78,6 +78,35 @@ const Index = () => {
 
   const { toast } = useToast();
   const isMobile = useIsMobile();
+  const [availableYears, setAvailableYears] = useState<number[]>([]);
+  const [selectedYears, setSelectedYears] = useState<number[]>([]);
+  const yearsInitializedForUser = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setAvailableYears([]);
+      setSelectedYears([]);
+      yearsInitializedForUser.current = null;
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const { data, error } = await (supabase as any).rpc('get_available_data_years');
+      if (cancelled) return;
+      if (error) {
+        console.error('Не удалось загрузить годы с данными:', error);
+        return;
+      }
+      const years = (data || []).map((row: { year: number }) => Number(row.year)).filter(Number.isInteger).sort((a: number, b: number) => b - a);
+      setAvailableYears(years);
+      if (yearsInitializedForUser.current !== user.id) {
+        yearsInitializedForUser.current = user.id;
+        const currentYear = new Date().getFullYear();
+        setSelectedYears(years.includes(currentYear) ? [currentYear] : years.slice(0, 1));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
 
   // Swipe gesture for mobile sidebar
   useSwipeGesture({
@@ -110,7 +139,7 @@ const Index = () => {
     getBalanceByCurrency,
     getTransactionsByCategory,
     getMonthlyData,
-  } = useSupabaseTransactions();
+  } = useSupabaseTransactions(selectedYears);
 
   const {
     categories,
@@ -683,6 +712,9 @@ const Index = () => {
         syncReport={syncReport}
         onRetrySyncItem={handleRetrySyncItem}
         retryingSyncItemIds={retryingSyncItemIds}
+        availableYears={availableYears}
+        selectedYears={selectedYears}
+        onSelectedYearsChange={setSelectedYears}
       />
       
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -793,7 +825,7 @@ const Index = () => {
               </Tabs>
                 </TabsContent>
                 <TabsContent value="pdf" className="mt-0">
-                  <DeferredSection><PdfArchiveStatistics categories={categories} getCategoryName={getCategoryName} /></DeferredSection>
+                  <DeferredSection><PdfArchiveStatistics categories={categories} getCategoryName={getCategoryName} selectedYears={selectedYears} /></DeferredSection>
                 </TabsContent>
               </Tabs>
             </div>
@@ -1082,7 +1114,7 @@ const Index = () => {
 
           {/* Notifications Tab */}
           {activeTab === 'notifications' && (
-            <DeferredSection><NotificationsPage /></DeferredSection>
+            <DeferredSection><NotificationsPage selectedYears={selectedYears} /></DeferredSection>
           )}
 
           {activeTab === 'links' && <DeferredSection><LinksPage onSyncSheetExport={async exportId => {

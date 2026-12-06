@@ -621,7 +621,7 @@ const NotificationCard = ({
   );
 };
 
-export const NotificationsPage = () => {
+export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: number[] }) => {
   const {
     notifications,
     unreadCount,
@@ -664,7 +664,11 @@ export const NotificationsPage = () => {
   const [selectedNotificationIds, setSelectedNotificationIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  const selectedNotifications = notifications.filter(notification => selectedNotificationIds.has(notification.id));
+  const yearFilteredNotifications = notifications.filter(notification => {
+    if (!selectedYears.length) return false;
+    return selectedYears.includes(new Date(notification.created_at).getFullYear());
+  });
+  const selectedNotifications = yearFilteredNotifications.filter(notification => selectedNotificationIds.has(notification.id));
 
   const toggleNotificationSelection = (id: string, selected: boolean) => {
     setSelectedNotificationIds(previous => {
@@ -1800,13 +1804,13 @@ export const NotificationsPage = () => {
   }, [notifications]);
 
   const isHiddenInInbox = (notification: Notification) => Boolean(notification.metadata?.archived_only);
-  const incomeNotifications = notifications.filter(notification => isDepositNotification(notification) && !isHiddenInInbox(notification));
-  const ruleRequests = notifications.filter(
+  const incomeNotifications = yearFilteredNotifications.filter(notification => isDepositNotification(notification) && !isHiddenInInbox(notification));
+  const ruleRequests = yearFilteredNotifications.filter(
     n => !isDepositNotification(n) && isRuleRequestNotification(n)
   );
-  const reminderAlerts = notifications.filter(n => n.type === 'reminder_alert');
-  const archivedNotifications = getArchivedNotifications(notifications);
-  const payoutNotifications = notifications.filter(
+  const reminderAlerts = yearFilteredNotifications.filter(n => n.type === 'reminder_alert');
+  const archivedNotifications = getArchivedNotifications(yearFilteredNotifications);
+  const payoutNotifications = yearFilteredNotifications.filter(
     n => !isDepositNotification(n) && !isRuleRequestNotification(n) && n.type !== 'reminder_alert' && !isHiddenInInbox(n)
   );
   const withoutPhotos = payoutNotifications.filter(n => n.metadata?.images_skipped);

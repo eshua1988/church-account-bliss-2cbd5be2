@@ -51,20 +51,38 @@ const bankDateParts = (tx, fallback) => {
   return { date, exact: exact ? String(exact) : null }
 }
 
-const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = false) => {
+const normalizeYears = (years) => [...new Set((Array.isArray(years) ? years : []).map(Number))]
+  .filter(year => Number.isInteger(year) && year >= 1900 && year <= 2100)
+
+const applyYearFilter = (query, years) => {
+  if (!years.length) return query
+  const ranges = years.map(year => `and(date.gte.${year}-01-01,date.lt.${year + 1}-01-01)`).join(',')
+  return query.or(ranges)
+}
+
+const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = false, years = []) => {
   const start = Math.max(0, Number(offset) || 0)
-  let transactionsQuery = db.from('transactions')
+  const normalizedYears = normalizeYears(years)
+  let transactionsQuery = applyYearFilter(db.from('transactions')
     .select('*')
     .eq('user_id', userId)
     .order('date', { ascending: false })
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: false }), normalizedYears)
   if (!allTransactions) transactionsQuery = transactionsQuery.range(start, start + 99)
+
+  // The summary table stores totals for all years. For a selected period,
+  // calculate totals from only the requested rows so the balance matches the list.
+  const totalsQuery = normalizedYears.length
+    ? applyYearFilter(db.from('transactions')
+      .select('currency, type, amount')
+      .eq('user_id', userId), normalizedYears)
+    : db.from('transaction_currency_summaries')
+      .select('currency, income, expense, transaction_count')
+      .eq('user_id', userId)
 
   const [transactionsResult, totalsResult, categoriesResult] = await Promise.all([
     transactionsQuery,
-    db.from('transaction_currency_summaries')
-      .select('currency, income, expense, transaction_count')
-      .eq('user_id', userId),
+    totalsQuery,
     db.from('categories')
       .select('id, user_id, name, type, sort_order, created_at')
       .eq('user_id', userId)
@@ -74,9 +92,21 @@ const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = f
   if (totalsResult.error) throw totalsResult.error
   if (categoriesResult.error) throw categoriesResult.error
 
+  const currencyTotals = normalizedYears.length
+    ? Object.values((totalsResult.data || []).reduce((totals, row) => {
+      const currency = row.currency
+      const total = totals[currency] || { currency, income: 0, expense: 0, transaction_count: 0 }
+      if (row.type === 'income') total.income += Number(row.amount) || 0
+      if (row.type === 'expense') total.expense += Number(row.amount) || 0
+      total.transaction_count += 1
+      totals[currency] = total
+      return totals
+    }, {}))
+    : (totalsResult.data || [])
+
   return {
     transactions: transactionsResult.data || [],
-    currency_totals: (totalsResult.data || []).map(row => ({
+    currency_totals: currencyTotals.map(row => ({
       currency: row.currency,
       income: Number(row.income) || 0,
       expense: Number(row.expense) || 0,
@@ -91,7 +121,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return respond(405, { error: 'Метод не поддерживается' })
   try {
-    const { user_id, bank_name, access_token, action, offset, all_transactions } = await req.json()
+    const { user_id, bank_name, access_token, action, offset, all_transactions, years } = await req.json()
     if (!user_id) return respond(400, { error: 'user_id обязателен' })
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')
@@ -130,7 +160,7 @@ Deno.serve(async (req) => {
     // PostgREST calls; this path is authenticated in exactly the same way and
     // reads only the caller's own data.
     if (action === 'dashboard') {
-      return respond(200, await loadDashboardSnapshot(db, user_id, offset, Boolean(all_transactions)))
+      return respond(200, await loadDashboardSnapshot(db, user_id, offset, Boolean(all_transactions), years))
     }
 
     const privateKey = Deno.env.get('EB_PRIVATE_KEY')

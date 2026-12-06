@@ -1,6 +1,7 @@
 interface LoadOptions {
   allTransactions?: boolean;
   offset?: number;
+  years?: number[];
 }
 
 export const loadDashboardData = async (userId: string, accessToken: string, options: LoadOptions = {}) => {
@@ -19,6 +20,7 @@ export const loadDashboardData = async (userId: string, accessToken: string, opt
         action: 'dashboard',
         all_transactions: options.allTransactions === true,
         offset: options.offset || 0,
+        years: options.years || [],
       }),
       signal: controller.signal,
     });

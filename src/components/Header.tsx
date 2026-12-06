@@ -35,6 +35,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { CloudSyncIcon } from '@/components/icons/CloudSyncIcon';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Checkbox } from '@/components/ui/checkbox';
 
 export const HEADER_SETTINGS_UPDATED_EVENT = 'church-header-settings-updated';
 const HEADER_SETTINGS_KEY = 'church_header_settings';
@@ -236,6 +237,9 @@ interface HeaderProps {
   isSyncing?: boolean;
   retryingSyncItemIds?: string[];
   syncReport?: SyncReport | null;
+  availableYears?: number[];
+  selectedYears?: number[];
+  onSelectedYearsChange?: (years: number[]) => void;
 }
 
 export const Header = ({
@@ -248,6 +252,9 @@ export const Header = ({
   isSyncing = false,
   retryingSyncItemIds = [],
   syncReport,
+  availableYears = [],
+  selectedYears = [],
+  onSelectedYearsChange,
 }: HeaderProps) => {
   const isMobile = useIsMobile();
   const { t } = useTranslation();
@@ -326,6 +333,11 @@ export const Header = ({
   const formatSyncTime = (value: string) => new Intl.DateTimeFormat('ru-RU', {
     dateStyle: 'short', timeStyle: 'short',
   }).format(new Date(value));
+  const yearLabel = selectedYears.length === 1
+    ? String(selectedYears[0])
+    : selectedYears.length > 1
+      ? `Годы: ${selectedYears.join(', ')}`
+      : 'Год';
 
   const renderHeaderIcon = () => {
     if (currentIconName === 'custom' && currentCustomImage) {
@@ -365,6 +377,31 @@ export const Header = ({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2">
+            {availableYears.length > 0 && onSelectedYearsChange && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size={isMobile ? 'icon' : 'default'} className="max-w-48 flex-shrink-0" title="Выбрать годы для отображения">
+                    <span className="sm:hidden">{selectedYears.length || '—'}</span>
+                    <span className="hidden truncate sm:inline">{yearLabel}</span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-56 p-3">
+                  <p className="mb-2 text-sm font-medium">Годы с данными</p>
+                  <div className="space-y-2">
+                    {availableYears.map(year => {
+                      const checked = selectedYears.includes(year);
+                      return <label key={year} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={() => onSelectedYearsChange(checked ? selectedYears.filter(value => value !== year) : [...selectedYears, year].sort((a, b) => b - a))}
+                        />
+                        {year}
+                      </label>;
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
             <Button
               variant="outline"
               size="icon"
