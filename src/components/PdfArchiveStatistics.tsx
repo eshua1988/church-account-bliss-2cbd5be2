@@ -51,14 +51,7 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
     })();
     return () => { cancelled = true; };
   }, [user]);
-  const archiveTransactions = useMemo<Transaction[]>(() => entries
-    .filter(entry => {
-      if (!selectedYears.length) return false;
-      const date = new Date(entry.document_date);
-      const year = Number.isNaN(date.getTime()) ? new Date(entry.created_at).getFullYear() : date.getFullYear();
-      return selectedYears.includes(year);
-    })
-    .map(entry => {
+  const allArchiveTransactions = useMemo<Transaction[]>(() => entries.map(entry => {
     const date = new Date(entry.document_date);
     const basis = entry.basis || entry.department_name || 'Архивный PDF';
     return {
@@ -75,7 +68,14 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
       departmentName: entry.department_name || basis,
       comment: 'PDF-архив',
     };
-  }), [entries, selectedYears]);
+  }), [entries]);
+
+  // A selected year narrows archive rows, but PDF balances are cumulative just
+  // like bank balances and must continue to show the full archive total.
+  const archiveTransactions = useMemo(() => allArchiveTransactions.filter(transaction => {
+    if (!selectedYears.length) return false;
+    return selectedYears.includes(transaction.date.getFullYear());
+  }), [allArchiveTransactions, selectedYears]);
 
   const protocolTransactions = useMemo(() => {
     const ids = new Set(protocolSourceIds);
@@ -86,10 +86,10 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
     );
   }, [archiveTransactions, protocolSourceIds, protocolSourcePaths]);
 
-  const availableCurrencies = useMemo(() => [...new Set(archiveTransactions.map(transaction => transaction.currency))] as Currency[], [archiveTransactions]);
+  const availableCurrencies = useMemo(() => [...new Set(allArchiveTransactions.map(transaction => transaction.currency))] as Currency[], [allArchiveTransactions]);
 
   const getBalance = (currency: Currency) => {
-    const rows = archiveTransactions.filter(transaction => transaction.currency === currency);
+    const rows = allArchiveTransactions.filter(transaction => transaction.currency === currency);
     const income = rows.filter(transaction => transaction.type === 'income').reduce((sum, transaction) => sum + transaction.amount, 0);
     const expense = rows.filter(transaction => transaction.type === 'expense').reduce((sum, transaction) => sum + transaction.amount, 0);
     return { income, expense, balance: income - expense };
@@ -172,7 +172,7 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
       <TabsContent value="balance">
         {availableCurrencies.length === 0 ? <div className="rounded-xl border border-dashed p-10 text-center text-muted-foreground"><FileText className="mx-auto mb-3 h-10 w-10 opacity-40" />В PDF-архиве пока нет документов с суммой.</div> : <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">{availableCurrencies.map((currency, index) => {
           const balance = getBalance(currency);
-          return <CurrencyBalanceCard key={currency} currency={currency} income={balance.income} expense={balance.expense} balance={balance.balance} delay={index * 100} transactions={archiveTransactions} getCategoryName={getCategoryName} />;
+          return <CurrencyBalanceCard key={currency} currency={currency} income={balance.income} expense={balance.expense} balance={balance.balance} delay={index * 100} transactions={allArchiveTransactions} getCategoryName={getCategoryName} />;
         })}</div>}
       </TabsContent>
       <TabsContent value="table"><StatisticsTable transactions={archiveTransactions} getCategoryName={getCategoryName} categories={categories} onOpenPdf={openSourcePdf} onDeleteSelected={deleteSelectedArchiveTransactions} /></TabsContent>

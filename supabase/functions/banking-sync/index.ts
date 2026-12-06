@@ -70,16 +70,11 @@ const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = f
     .order('created_at', { ascending: false }), normalizedYears)
   if (!allTransactions) transactionsQuery = transactionsQuery.range(start, start + 99)
 
-  // The summary table stores totals for all years. For a selected period use a
-  // database aggregate; returning every row here can exceed the Edge timeout.
-  const totalsQuery = normalizedYears.length
-    ? db.rpc('get_transaction_currency_totals_for_years', {
-      p_user_id: userId,
-      p_years: normalizedYears,
-    })
-    : db.from('transaction_currency_summaries')
-      .select('currency, income, expense, transaction_count')
-      .eq('user_id', userId)
+  // Account balances are cumulative. Year selection filters the table only;
+  // the balance card must always use the complete account history.
+  const totalsQuery = db.from('transaction_currency_summaries')
+    .select('currency, income, expense, transaction_count')
+    .eq('user_id', userId)
 
   const [transactionsResult, totalsResult, categoriesResult] = await Promise.all([
     transactionsQuery,
