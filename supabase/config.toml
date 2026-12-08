@@ -47,6 +47,13 @@ verify_jwt = false
 [functions.banking-sync]
 verify_jwt = false
 
+# The bank redirects the browser back to this endpoint after the external
+# authorization flow. Handle CORS and validate the user's bearer token in the
+# function, otherwise the gateway can reject the callback before CORS headers
+# are returned to the browser.
+[functions.banking-auth-complete]
+verify_jwt = false
+
 [functions.dashboard-data]
 verify_jwt = false
 

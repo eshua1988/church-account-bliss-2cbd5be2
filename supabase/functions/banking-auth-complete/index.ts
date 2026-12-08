@@ -47,6 +47,21 @@ Deno.serve(async (req) => {
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
     if (!appId || !privateKey) return respond(400, { error: 'Секреты EB_APP_ID / EB_PRIVATE_KEY не настроены' })
+    if (!supabaseUrl || !supabaseKey) return respond(500, { error: 'SUPABASE_URL / SERVICE_ROLE_KEY не настроены' })
+
+    // JWT verification is disabled at the Edge gateway so this callback can
+    // return CORS headers even for an expired browser token. Validate it here
+    // before accepting the user_id delivered through the bank redirect.
+    const authorization = req.headers.get('authorization') || ''
+    const accessToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1]
+    if (!accessToken) return respond(401, { error: 'Требуется авторизация в приложении' })
+    const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2')
+    const auth = createClient(supabaseUrl, supabaseKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    })
+    const { data: { user }, error: authError } = await auth.auth.getUser(accessToken)
+    if (authError || !user) return respond(401, { error: 'Сессия приложения завершена. Войдите снова и повторите подключение банка.' })
+    if (user.id !== user_id) return respond(403, { error: 'Нельзя подключить банк для другого пользователя' })
 
     const jwt = await createJWT(privateKey, appId)
     const ebHeaders = { 'Authorization': 'Bearer '+jwt, 'Content-Type': 'application/json' }
@@ -87,7 +102,6 @@ Deno.serve(async (req) => {
 
     // Save bank connection even if no accounts (connection is valid for future syncs)
     if (supabaseUrl && supabaseKey) {
-      const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2')
       const db = createClient(supabaseUrl, supabaseKey)
 
       const accountsInfo = accounts.map(a => ({
@@ -195,7 +209,6 @@ Deno.serve(async (req) => {
     let insertError = null
 
     if (supabaseUrl && supabaseKey) {
-      const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2')
       const db = createClient(supabaseUrl, supabaseKey)
 
       if (allTx.length > 0) {

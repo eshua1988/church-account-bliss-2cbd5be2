@@ -56,9 +56,14 @@ export default function BankCallback() {
 
       // Get user session to pass user_id and real access token
       const { data: { session } } = await supabase.auth.getSession();
-      const accessToken = session?.access_token || supabaseKey;
-      // Use session user_id, fallback to user_id from state parameter
-      const userId = session?.user?.id || fallbackUserId;
+      if (!session?.access_token || !session.user) {
+        setStatus('error');
+        setMessage('Сессия приложения завершена. Войдите в приложение и повторите подключение банка.');
+        return;
+      }
+      const accessToken = session.access_token;
+      // The user from the signed-in application session is authoritative.
+      const userId = session.user.id;
       console.log('[BankCallback] userId:', userId, 'bank:', resolvedBankName, 'hasSession:', !!session);
 
       console.log('[BankCallback] calling banking-auth-complete with:', { code: code?.slice(0, 10) + '...', user_id: userId, bank_name: resolvedBankName });
