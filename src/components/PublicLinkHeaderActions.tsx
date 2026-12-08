@@ -36,7 +36,7 @@ export const PublicLinkHeaderActions = ({ kind }: { kind: PublicLinkKind }) => {
     if (kind === 'payout') return `${baseUrl}/payout/${encodeURIComponent(token)}`;
     if (kind === 'deposit') return `${baseUrl}/deposit/${encodeURIComponent(token)}`;
     if (kind === 'analytics') return `${baseUrl}/#/analytics/${encodeURIComponent(token)}`;
-    if (kind === 'protocols') return `${baseUrl}/#/protocols/${encodeURIComponent(token)}`;
+    if (kind === 'protocols') return `${baseUrl}/#/protocols/${encodeURIComponent(token)}?public=1`;
     return `${baseUrl}/#/transactions/${encodeURIComponent(token)}`;
   };
 

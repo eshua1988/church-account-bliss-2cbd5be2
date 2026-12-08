@@ -98,7 +98,7 @@ export const LinksPage = ({ onSyncSheetExport }: LinksPageProps) => {
           name: link.name?.replace(/^\[(?:Аналитика|Протоколы)\]\s*/, '') || labels[kind],
           description: labels[kind],
           kind,
-          href: `${base}/#/${kind}/${encodeURIComponent(link.token)}`,
+          href: `${base}/#/${kind}/${encodeURIComponent(link.token)}${kind === 'protocols' ? '?public=1' : ''}`,
         };
       });
       const sheetLinks = (exports.data || []).map((item: any): LinkItem => ({

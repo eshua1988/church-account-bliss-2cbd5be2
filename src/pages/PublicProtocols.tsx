@@ -74,7 +74,11 @@ const hardReload = async () => {
     window.location.reload();
 };
 export default function PublicProtocols() {
-    const { token = '' } = useParams(); const isPublicSubmission = new URLSearchParams(window.location.search).get('public') === '1';
+    const { token = '' } = useParams();
+    // Links issued before the public-form flag was introduced do not contain
+    // `?public=1`. Treat these bare token links as public as well, so old
+    // shared links keep working without an authenticated Supabase request.
+    const isPublicSubmission = new URLSearchParams(window.location.search).get('public') !== '0';
     const protocolBasePath = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL.slice(0, -1) : import.meta.env.BASE_URL;
     const publicProtocolUrl = `${window.location.origin}${protocolBasePath}/#/protocols/${encodeURIComponent(token)}?public=1`;
     const [protocolUser, setProtocolUser] = useState<User | null>(null);
@@ -347,7 +351,7 @@ export default function PublicProtocols() {
     };
     const isExcerpt = (item: Protocol) => item.pastor_name.startsWith('Выписка из протокола');
     const editProtocol = (item: Protocol) => { if (isExcerpt(item) || isExpenseOrder(item)) { setEditingExcerpt(item); setSection('excerpt'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; } if (item.pastor_signed_at) return; setEditingProtocolId(item.id); setCouncil(item.council); setDate(item.protocol_date); setTime(item.protocol_time || ''); setPlace(item.place || ''); setPresent(item.present || []); setAbsent(item.absent || []); setContent(item.content || ''); setSection('create'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-    const signInToProtocols = async () => { setGoogleLoginLoading(true); const workspaceUrl = `${(import.meta.env.VITE_PROTOCOL_OAUTH_REDIRECT_URL || `${window.location.origin}${import.meta.env.BASE_URL}`).replace(/\/$/, '')}/#/protocols/${encodeURIComponent(token)}`; const { error } = await protocolAuth.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: workspaceUrl } }); if (error) {
+    const signInToProtocols = async () => { setGoogleLoginLoading(true); const workspaceUrl = `${(import.meta.env.VITE_PROTOCOL_OAUTH_REDIRECT_URL || `${window.location.origin}${import.meta.env.BASE_URL}`).replace(/\/$/, '')}/#/protocols/${encodeURIComponent(token)}?public=0`; const { error } = await protocolAuth.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: workspaceUrl } }); if (error) {
         setGoogleLoginLoading(false);
         window.alert(`Не удалось войти через Google: ${error.message}`);
     } };
