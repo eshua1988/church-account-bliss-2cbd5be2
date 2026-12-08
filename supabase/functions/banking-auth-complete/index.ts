@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   try {
     const body = await req.json()
-    const { code, user_id, bank_name } = body
+    const { code, user_id, bank_name, access_token } = body
     if (!code) return respond(400, { error: 'code обязателен' })
     if (!user_id) return respond(400, { error: 'user_id не передан — пользователь не авторизован' })
     const resolvedBankName = bank_name || 'PKO BP'
@@ -53,7 +53,8 @@ Deno.serve(async (req) => {
     // return CORS headers even for an expired browser token. Validate it here
     // before accepting the user_id delivered through the bank redirect.
     const authorization = req.headers.get('authorization') || ''
-    const accessToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1]
+    const authorizationToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1]
+    const accessToken = access_token || authorizationToken
     if (!accessToken) return respond(401, { error: 'Требуется авторизация в приложении' })
     const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2')
     const auth = createClient(supabaseUrl, supabaseKey, {

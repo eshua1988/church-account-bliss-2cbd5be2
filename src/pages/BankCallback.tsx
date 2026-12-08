@@ -73,9 +73,11 @@ export default function BankCallback() {
         headers: {
           'Content-Type': 'application/json',
           'apikey': supabaseKey,
-          'Authorization': `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ code, user_id: userId, bank_name: resolvedBankName }),
+        // Do not send a browser JWT in Authorization. Supabase Gateway can
+        // reject an expired token before the function gets a chance to attach
+        // CORS headers. The callback validates this token inside the function.
+        body: JSON.stringify({ code, user_id: userId, bank_name: resolvedBankName, access_token: accessToken }),
       });
 
       const json = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
