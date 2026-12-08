@@ -75,10 +75,9 @@ const hardReload = async () => {
 };
 export default function PublicProtocols() {
     const { token = '' } = useParams();
-    // Links issued before the public-form flag was introduced do not contain
-    // `?public=1`. Treat these bare token links as public as well, so old
-    // shared links keep working without an authenticated Supabase request.
-    const isPublicSubmission = new URLSearchParams(window.location.search).get('public') !== '0';
+    // The shared protocol link opens the full workspace. Only an explicit
+    // `?public=1` creates a restricted form for external participants.
+    const isPublicSubmission = new URLSearchParams(window.location.search).get('public') === '1';
     const protocolBasePath = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL.slice(0, -1) : import.meta.env.BASE_URL;
     const publicProtocolUrl = `${window.location.origin}${protocolBasePath}/#/protocols/${encodeURIComponent(token)}?public=1`;
     const [protocolUser, setProtocolUser] = useState<User | null>(null);
@@ -97,7 +96,7 @@ export default function PublicProtocols() {
     const [secretarySignatureOpen, setSecretarySignatureOpen] = useState(false);
     const [signatureDraft, setSignatureDraft] = useState('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [settings, setSettings] = useState<ProtocolSettings>(emptySettings);
     const [googleDriveStatusVersion, setGoogleDriveStatusVersion] = useState(0);
     const [protocols, setProtocols] = useState<Protocol[]>([]);
@@ -152,8 +151,11 @@ export default function PublicProtocols() {
         setValid(false);
     } }, [invoke, protocolUser, isPublicSubmission]);
     useEffect(() => { void reload(); }, [reload]);
-    useEffect(() => { if (!settingsLoaded.current || !token || !protocolUser)
-        return; const timer = window.setTimeout(() => { void invoke('save-settings', { settings }); }, 600); return () => window.clearTimeout(timer); }, [settings, token, protocolUser, invoke]);
+    // A public form may be opened in a browser which also has the owner's
+    // protocol session.  Its settings are read-only: never let that session
+    // trigger the workspace auto-save request from a public link.
+    useEffect(() => { if (!settingsLoaded.current || !token || !protocolUser || isPublicSubmission)
+        return; const timer = window.setTimeout(() => { void invoke('save-settings', { settings }); }, 600); return () => window.clearTimeout(timer); }, [settings, token, protocolUser, isPublicSubmission, invoke]);
     useEffect(() => { if (!authLoading && !protocolUser && !isPublicSubmission)
         setSection('account'); }, [authLoading, protocolUser]);
     useEffect(() => {
@@ -351,7 +353,7 @@ export default function PublicProtocols() {
     };
     const isExcerpt = (item: Protocol) => item.pastor_name.startsWith('Выписка из протокола');
     const editProtocol = (item: Protocol) => { if (isExcerpt(item) || isExpenseOrder(item)) { setEditingExcerpt(item); setSection('excerpt'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; } if (item.pastor_signed_at) return; setEditingProtocolId(item.id); setCouncil(item.council); setDate(item.protocol_date); setTime(item.protocol_time || ''); setPlace(item.place || ''); setPresent(item.present || []); setAbsent(item.absent || []); setContent(item.content || ''); setSection('create'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-    const signInToProtocols = async () => { setGoogleLoginLoading(true); const workspaceUrl = `${(import.meta.env.VITE_PROTOCOL_OAUTH_REDIRECT_URL || `${window.location.origin}${import.meta.env.BASE_URL}`).replace(/\/$/, '')}/#/protocols/${encodeURIComponent(token)}?public=0`; const { error } = await protocolAuth.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: workspaceUrl } }); if (error) {
+    const signInToProtocols = async () => { setGoogleLoginLoading(true); const workspaceUrl = `${(import.meta.env.VITE_PROTOCOL_OAUTH_REDIRECT_URL || `${window.location.origin}${import.meta.env.BASE_URL}`).replace(/\/$/, '')}/#/protocols/${encodeURIComponent(token)}`; const { error } = await protocolAuth.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: workspaceUrl } }); if (error) {
         setGoogleLoginLoading(false);
         window.alert(`Не удалось войти через Google: ${error.message}`);
     } };

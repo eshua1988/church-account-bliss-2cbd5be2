@@ -15,7 +15,7 @@ export const ShareProtocolsLink = () => {
   const { toast } = useToast();
   const [links, setLinks] = useState<ProtocolLink[]>([]);
   const [name, setName] = useState('');
-  const url = (value: string) => `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}/#/protocols/${encodeURIComponent(value)}?public=1`;
+  const url = (value: string) => `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, '')}/#/protocols/${encodeURIComponent(value)}`;
 
   const load = async () => {
     if (!user) return;
