@@ -24,7 +24,11 @@ Deno.serve(async (request) => {
     const action = String(body.action || 'load');
     const isPublicAction = Boolean(body.public) && (action === 'load' || action === 'create');
     const isSigningAction = action === 'load-signing' || action === 'sign';
-    const authHeader = request.headers.get('Authorization') || request.headers.get('authorization') || '';
+    // Keep credentials out of the browser Authorization header. A stale
+    // protocol session can otherwise be rejected by the Edge gateway before
+    // this function can return its CORS headers.
+    const accessToken = String(body.access_token || '').trim();
+    const authHeader = accessToken ? `Bearer ${accessToken}` : '';
     const authClient = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
       global: { headers: authHeader ? { Authorization: authHeader } : {} },
     });

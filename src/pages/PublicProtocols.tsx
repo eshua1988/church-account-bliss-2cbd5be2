@@ -116,9 +116,7 @@ export default function PublicProtocols() {
     const [newCouncil, setNewCouncil] = useState('');
     const [openYears, setOpenYears] = useState<string[]>([]);
     useEffect(() => { const { data: { subscription } } = protocolAuth.auth.onAuthStateChange((_event, session) => { setProtocolUser(session?.user ?? null); setAuthLoading(false); }); void protocolAuth.auth.getSession().then(({ data }) => { setProtocolUser(data.session?.user ?? null); setAuthLoading(false); }); return () => subscription.unsubscribe(); }, []);
-    const invoke = useCallback(async (action: string, extra = {}) => { const payload = { token, action, public: isPublicSubmission, ...extra }; const { data, error } = isPublicSubmission
-        ? await invokePublicFunction('public-protocols', { body: payload })
-        : await protocolAuth.functions.invoke('public-protocols', { body: payload }); if (error || data?.error)
+    const invoke = useCallback(async (action: string, extra = {}) => { const { data: { session } } = await protocolAuth.auth.getSession(); const payload = { token, action, public: isPublicSubmission, ...(session?.access_token ? { access_token: session.access_token } : {}), ...extra }; const { data, error } = await invokePublicFunction('public-protocols', { body: payload }); if (error || data?.error)
         throw new Error(data?.error || error?.message || 'Не удалось выполнить запрос'); return data; }, [token, isPublicSubmission]);
     const reload = useCallback(async () => { if (!protocolUser && !isPublicSubmission) {
         settingsLoaded.current = false;
