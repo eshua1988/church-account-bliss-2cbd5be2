@@ -26,6 +26,7 @@ interface SubmitPayoutRequest {
   departmentName?: string;
   decisionNumber?: string;
   bankAccount?: string;
+  accountHolderName?: string;
   // Legacy storage-based paths (kept for backward compat)
   tempSigPath?: string;
   tempImgPaths?: string[];
@@ -122,6 +123,7 @@ const pdfLabels: Record<string, Record<string, string>> = {
     amount: 'Kwota',
     issuedTo: 'Wydano (imię i nazwisko)',
     account: 'Konto do przelewu',
+    accountHolderName: 'Imię i nazwisko właściciela konta',
     department: 'Nazwa działu',
     basis: 'Na podstawie',
     amountInWords: 'Kwota słownie',
@@ -136,6 +138,7 @@ const pdfLabels: Record<string, Record<string, string>> = {
     amount: 'Сумма',
     issuedTo: 'Выдано (ФИО)',
     account: 'Счёт для перевода',
+    accountHolderName: 'Имя и фамилия владельца счета',
     department: 'Название отдела',
     basis: 'Основание',
     amountInWords: 'Сумма прописью',
@@ -150,6 +153,7 @@ const pdfLabels: Record<string, Record<string, string>> = {
     amount: 'Сума',
     issuedTo: 'Видано (ПІБ)',
     account: 'Рахунок для переказу',
+    accountHolderName: 'Ім\'я та прізвище власника рахунку',
     department: 'Назва відділу',
     basis: 'Підстава',
     amountInWords: 'Сума прописом',
@@ -164,6 +168,7 @@ const pdfLabels: Record<string, Record<string, string>> = {
     amount: 'Amount',
     issuedTo: 'Issued to (Full Name)',
     account: 'Bank Account',
+    accountHolderName: 'Account holder full name',
     department: 'Department',
     basis: 'Description / Basis',
     amountInWords: 'Amount in words',
@@ -228,6 +233,7 @@ async function generateAndUploadPdf(
     description?: string;
     amountInWords?: string;
     decisionNumber?: string;
+    accountHolderName?: string;
     tempSigPath?: string;
     tempImgPaths?: string[];
     signatureBase64?: string;
@@ -348,6 +354,7 @@ async function generateAndUploadPdf(
     };
 
     drawRow(L.account, data.decisionNumber || '');
+    drawRow(L.accountHolderName, data.accountHolderName || '');
     drawRow(L.department, data.departmentName || '');
 
     // Basis (multiline)
@@ -692,7 +699,7 @@ Deno.serve(async (req) => {
             date: body.date, amount: body.amount, currency: body.currency,
             issuedTo: body.issuedTo, departmentName: body.departmentName,
             description: finalDescription || body.description, amountInWords: body.amountInWords,
-            decisionNumber: body.decisionNumber, tempSigPath: body.tempSigPath, tempImgPaths,
+            decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
             signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
             organizationName,
           });
@@ -706,7 +713,7 @@ Deno.serve(async (req) => {
           date: body.date, amount: body.amount, currency: body.currency,
           issuedTo: body.issuedTo, departmentName: body.departmentName,
           description: finalDescription || body.description, amountInWords: body.amountInWords,
-          decisionNumber: body.decisionNumber, tempSigPath: body.tempSigPath, tempImgPaths,
+          decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
           signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
           organizationName,
         });
@@ -716,7 +723,7 @@ Deno.serve(async (req) => {
         date: body.date, amount: body.amount, currency: body.currency,
         issuedTo: body.issuedTo, departmentName: body.departmentName,
         description: finalDescription || body.description, amountInWords: body.amountInWords,
-        decisionNumber: body.decisionNumber, tempSigPath: body.tempSigPath, tempImgPaths,
+        decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
         signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
         organizationName,
       });
@@ -739,6 +746,7 @@ Deno.serve(async (req) => {
       category_id: body.categoryId || null,
       images_skipped: body.imagesSkipped || false,
       bank_account: body.bankAccount || body.decisionNumber || null,
+      account_holder_name: body.accountHolderName || null,
       organization_name: organizationName,
     };
     if (pdfPath) notificationMetadata.pdf_path = pdfPath;

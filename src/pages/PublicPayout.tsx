@@ -78,6 +78,8 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Wydano (imię i nazwisko)',
     bankAccount: 'Konto do przelewu',
     bankAccountPlaceholder: 'Wpisz numer konta lub telefonu...',
+    accountHolderName: 'Imię i nazwisko właściciela konta',
+    accountHolderNamePlaceholder: 'Wpisz imię i nazwisko właściciela konta...',
     cashPayment: 'Gotówką',
     department: 'Nazwa oddziału',
     selectCategory: 'Wybierz kategorię',
@@ -107,8 +109,7 @@ const translations: Record<Language, Record<string, string>> = {
     invalidLink: 'Nieprawidłowy link',
     linkInactive: 'Link jest nieaktywny lub nie istnieje',
     cannotLoad: 'Nie można załadować danych',
-    enterData: 'Wprowadź swoje dane',
-    enterDataDesc: 'Aby kontynuować, podaj imię i nazwisko',
+    enterData: 'Wprowadź imię i nazwisko osoby wypełniającej zlecenie',
     firstName: 'Imię',
     lastName: 'Nazwisko',
     continue: 'Kontynuuj',
@@ -153,6 +154,8 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Выдано (имя и фамилия)',
     bankAccount: 'Счёт для перевода',
     bankAccountPlaceholder: 'Введите номер счёта или телефон...',
+    accountHolderName: 'Имя и фамилия владельца счета',
+    accountHolderNamePlaceholder: 'Введите имя и фамилию владельца счета...',
     cashPayment: 'Наличными',
     department: 'Название отдела',
     selectCategory: 'Выберите категорию',
@@ -182,8 +185,7 @@ const translations: Record<Language, Record<string, string>> = {
     invalidLink: 'Неверная ссылка',
     linkInactive: 'Ссылка неактивна или не существует',
     cannotLoad: 'Не удалось загрузить данные',
-    enterData: 'Введите свои данные',
-    enterDataDesc: 'Чтобы продолжить, укажите имя и фамилию',
+    enterData: 'Введите имя и фамилию заполняющего ордер',
     firstName: 'Имя',
     lastName: 'Фамилия',
     continue: 'Продолжить',
@@ -228,6 +230,8 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Issued to (full name)',
     bankAccount: 'Bank account',
     bankAccountPlaceholder: 'Enter account number or phone...',
+    accountHolderName: 'Account holder full name',
+    accountHolderNamePlaceholder: 'Enter the account holder full name...',
     cashPayment: 'Cash',
     department: 'Department name',
     selectCategory: 'Select category',
@@ -257,8 +261,7 @@ const translations: Record<Language, Record<string, string>> = {
     invalidLink: 'Invalid link',
     linkInactive: 'Link is inactive or does not exist',
     cannotLoad: 'Failed to load data',
-    enterData: 'Enter your details',
-    enterDataDesc: 'To continue, enter your first and last name',
+    enterData: 'Enter the full name of the person completing the voucher',
     firstName: 'First name',
     lastName: 'Last name',
     continue: 'Continue',
@@ -303,6 +306,8 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Видано (ім\'я та прізвище)',
     bankAccount: 'Рахунок для переказу',
     bankAccountPlaceholder: 'Введіть номер рахунку або телефон...',
+    accountHolderName: 'Ім\'я та прізвище власника рахунку',
+    accountHolderNamePlaceholder: 'Введіть ім\'я та прізвище власника рахунку...',
     cashPayment: 'Готівкою',
     department: 'Назва відділу',
     selectCategory: 'Виберіть категорію',
@@ -332,8 +337,7 @@ const translations: Record<Language, Record<string, string>> = {
     invalidLink: 'Невірне посилання',
     linkInactive: 'Посилання неактивне або не існує',
     cannotLoad: 'Не вдалося завантажити дані',
-    enterData: 'Введіть свої дані',
-    enterDataDesc: 'Щоб продовжити, вкажіть ім\'я та прізвище',
+    enterData: 'Введіть ім\'я та прізвище заповнювача ордера',
     firstName: 'Ім\'я',
     lastName: 'Прізвище',
     continue: 'Продовжити',
@@ -385,6 +389,7 @@ interface PayoutFormData {
   amount: string;
   issuedTo: string;
   bankAccount: string;
+  accountHolderName: string;
   departmentName: string;
   basis: string;
   amountInWords: string;
@@ -575,6 +580,7 @@ const PublicPayout = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [submitterFirstName, setSubmitterFirstName] = useState('');
   const [submitterLastName, setSubmitterLastName] = useState('');
+  const [submitterFullName, setSubmitterFullName] = useState('');
   const [isCheckingPending, setIsCheckingPending] = useState(false);
   
   // Pending payouts state
@@ -726,6 +732,7 @@ const PublicPayout = () => {
     amount: '',
     issuedTo: '',
     bankAccount: '',
+    accountHolderName: '',
     departmentName: '',
     basis: '',
     amountInWords: '',
@@ -737,7 +744,11 @@ const PublicPayout = () => {
 
   const handleCashPaymentChange = (isCash: boolean) => {
     setIsCashPayment(isCash);
-    setFormData(prev => ({ ...prev, bankAccount: isCash ? t.cashPayment : '' }));
+    setFormData(prev => ({
+      ...prev,
+      bankAccount: isCash ? t.cashPayment : '',
+      accountHolderName: isCash ? '' : prev.accountHolderName,
+    }));
   };
 
   useEffect(() => {
@@ -839,6 +850,7 @@ const PublicPayout = () => {
             amount: payout.amount.toString(),
             issuedTo: payout.issued_to || autoName || `${firstName} ${lastName}`,
             bankAccount: payout.bank_account || '',
+            accountHolderName: '',
             departmentName: cat?.name || '',
             basis: cleanDesc,
             amountInWords: payout.amount_in_words || '',
@@ -1366,6 +1378,9 @@ const PublicPayout = () => {
     
     drawTableRow(yPos, 'Konto do przelewu', formData.bankAccount);
     yPos += rowHeight;
+
+    drawTableRow(yPos, 'Imię i nazwisko właściciela konta', formData.accountHolderName);
+    yPos += rowHeight;
     
     drawTableRow(yPos, 'Nazwa działu', formData.departmentName);
     yPos += rowHeight;
@@ -1845,6 +1860,7 @@ const PublicPayout = () => {
           departmentName: formData.departmentName,
           decisionNumber: formData.bankAccount,
           bankAccount: formData.bankAccount,
+          accountHolderName: formData.accountHolderName,
           signatureBase64: signatureBase64 || undefined,
           imagesBase64: undefined,
           language: language,
@@ -1938,6 +1954,7 @@ const PublicPayout = () => {
       amount: '',
       issuedTo: '',
       bankAccount: '',
+      accountHolderName: '',
       departmentName: '',
       basis: '',
       amountInWords: '',
@@ -2063,9 +2080,12 @@ const PublicPayout = () => {
   // Authentication form
   if (!isAuthenticated) {
     const handleAuth = async () => {
-      if (!submitterFirstName.trim() || !submitterLastName.trim()) return;
-      
-      const fullName = `${submitterFirstName.trim()} ${submitterLastName.trim()}`;
+      const fullName = submitterFullName.trim().replace(/\s+/g, ' ');
+      if (fullName.split(' ').length < 2) return;
+
+      const [firstName, ...lastNameParts] = fullName.split(' ');
+      setSubmitterFirstName(firstName);
+      setSubmitterLastName(lastNameParts.join(' '));
       
       setIsCheckingPending(true);
       
@@ -2117,6 +2137,7 @@ const PublicPayout = () => {
         amount: payout.amount.toString(),
         issuedTo: payout.issued_to || `${submitterFirstName.trim()} ${submitterLastName.trim()}`,
         bankAccount: payout.bank_account || '',
+        accountHolderName: '',
         departmentName: category?.name || '',
         basis: cleanDescription,
         amountInWords: payout.amount_in_words || '',
@@ -2398,31 +2419,16 @@ const PublicPayout = () => {
           <CardContent className="pt-6 space-y-4">
             <div className="text-center mb-4">
               <h3 className="text-lg font-semibold">{t.enterData}</h3>
-              <p className="text-sm text-muted-foreground">
-                {t.enterDataDesc}
-              </p>
             </div>
             
             <div className="space-y-3">
               <div className="space-y-2">
-                <Label htmlFor="firstName">{t.firstName} *</Label>
+                <Label htmlFor="fullName">{t.enterName.replace('...', '')} *</Label>
                 <Input
-                  id="firstName"
-                  placeholder={t.enterFirstName}
-                  value={submitterFirstName}
-                  onChange={(e) => setSubmitterFirstName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleAuth()}
-                  disabled={isCheckingPending}
-                />
-              </div>
-              
-              <div className="space-y-2">
-                <Label htmlFor="lastName">{t.lastName} *</Label>
-                <Input
-                  id="lastName"
-                  placeholder={t.enterLastName}
-                  value={submitterLastName}
-                  onChange={(e) => setSubmitterLastName(e.target.value)}
+                  id="fullName"
+                  placeholder={t.enterName}
+                  value={submitterFullName}
+                  onChange={(e) => setSubmitterFullName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAuth()}
                   disabled={isCheckingPending}
                 />
@@ -2431,7 +2437,7 @@ const PublicPayout = () => {
             
             <Button
               onClick={handleAuth}
-              disabled={!submitterFirstName.trim() || !submitterLastName.trim() || isCheckingPending}
+              disabled={submitterFullName.trim().split(/\s+/).length < 2 || isCheckingPending}
               className="w-full"
               size="lg"
             >
@@ -2739,6 +2745,16 @@ const PublicPayout = () => {
                       />
                     )}
                   </div>
+                  {!isCashPayment && (
+                    <div className="space-y-2">
+                      <Label>{t.accountHolderName}</Label>
+                      <Input
+                        placeholder={t.accountHolderNamePlaceholder}
+                        value={formData.accountHolderName}
+                        onChange={(e) => handleInputChange('accountHolderName', e.target.value)}
+                      />
+                    </div>
+                  )}
                   <div className="space-y-2">
                     <Label>{t.department} *</Label>
                     <Popover open={categorySearchOpen} onOpenChange={(open) => { setCategorySearchOpen(open); if (!open) setCategorySearchQuery(''); }}>
@@ -3053,6 +3069,16 @@ const PublicPayout = () => {
                         />
                       )}
                     </div>
+                    {!isCashPayment && (
+                      <div className="space-y-2">
+                        <Label>{t.accountHolderName}</Label>
+                        <Input
+                          placeholder={t.accountHolderNamePlaceholder}
+                          value={formData.accountHolderName}
+                          onChange={(e) => handleInputChange('accountHolderName', e.target.value)}
+                        />
+                      </div>
+                    )}
                   </>
                 )}
                 
@@ -3247,6 +3273,13 @@ const PublicPayout = () => {
                           <>
                             <span className="text-muted-foreground">{t.bankAccount}:</span>
                             <span>{formData.bankAccount}</span>
+                          </>
+                        )}
+
+                        {formData.accountHolderName && (
+                          <>
+                            <span className="text-muted-foreground">{t.accountHolderName}:</span>
+                            <span>{formData.accountHolderName}</span>
                           </>
                         )}
                         
