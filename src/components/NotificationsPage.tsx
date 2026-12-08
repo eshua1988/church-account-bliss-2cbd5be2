@@ -1010,7 +1010,9 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     const isProtocolExpenseOrder = Boolean(meta.source_protocol_id || meta.protocol_document_id || originalCashierLabel.x >= 64);
     const rowX = isProtocolExpenseOrder ? 58 : 20 * mmX;
     const rowWidth = isProtocolExpenseOrder ? pageWidth - 116 : 155 * mmX;
-    const rowHeight = isProtocolExpenseOrder ? 70 : 26 * mmY;
+    // New payout forms reserve a taller row so the cashier's handwritten
+    // signature remains legible in the final document.
+    const rowHeight = isProtocolExpenseOrder ? 70 : 34 * mmY;
     const dividerX = rowX + rowWidth * 0.58;
     // The first (highest) matching label belongs to the original form. Older
     // saves could add a second lower cashier block, so it must not become the
@@ -1039,7 +1041,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       const existingTop = labelY + Math.max(18, 8 * mmY);
       const legacyRowX = 20 * mmX;
       const legacyRowWidth = 155 * mmX;
-      const legacyRowHeight = 26 * mmY;
+      const legacyRowHeight = 34 * mmY;
       const clearX = Math.min(rowX, legacyRowX) - 2 * mmX;
       const clearRight = Math.max(rowX + rowWidth, legacyRowX + legacyRowWidth) + 2 * mmX;
       const clearBottom = labelY + Math.min(18 - rowHeight, 8 * mmY - legacyRowHeight) - 2 * mmY;
@@ -1059,14 +1061,14 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       page.drawText(cashierNameToSave, { font: cashierFont, x: rowX + 3 * mmX, y: rowBottom + 9 * mmY, size: 9, maxWidth: dividerX - rowX - 6 * mmX });
       if (cashierSignatureDataUrl) {
         const cashierImage = await pdfDoc.embedPng(cashierSignatureDataUrl);
-        const availableWidth = rowX + rowWidth - dividerX - 8 * mmX;
-        const availableHeight = rowHeight - 17 * mmY;
+        const availableWidth = rowX + rowWidth - dividerX - 6 * mmX;
+        const availableHeight = rowHeight - 11 * mmY;
         const scale = Math.min(availableWidth / cashierImage.width, availableHeight / cashierImage.height);
         const signatureWidth = cashierImage.width * scale;
         const signatureHeight = cashierImage.height * scale;
         page.drawImage(cashierImage, {
           x: dividerX + (rowX + rowWidth - dividerX - signatureWidth) / 2,
-          y: rowBottom + 3 * mmY + (availableHeight - signatureHeight) / 2,
+          y: rowBottom + 2 * mmY + (availableHeight - signatureHeight) / 2,
           width: signatureWidth,
           height: signatureHeight,
         });

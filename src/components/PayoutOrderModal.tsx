@@ -294,18 +294,22 @@ export const PayoutOrderModal = ({ transactionId, open, onClose, onBack, backLab
 
     // Recipient signature box
     const signatureBoxWidth = 155;
-    const signatureBoxHeight = 26;
+    // Keep enough vertical space for a readable handwritten signature.
+    const signatureBoxHeight = 34;
     doc.setDrawColor(0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
-    doc.setFontSize(10);
-    doc.text('Podpis odbiorcy', leftMargin + 3, yPos + 8);
+    const recipientSignatureLabel = orderData.issued_to
+      ? `Podpis odbiorcy: ${orderData.issued_to}`
+      : 'Podpis odbiorcy:';
+    doc.setFontSize(9);
+    doc.text(doc.splitTextToSize(recipientSignatureLabel, signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
 
     if (hasSignature && signatureCanvasRef.current) {
       const signatureData = signatureCanvasRef.current.toDataURL('image/png');
-      doc.addImage(signatureData, 'PNG', signatureDividerX + 5, yPos + 4, signatureBoxWidth - (signatureDividerX - leftMargin) - 10, signatureBoxHeight - 8);
+      doc.addImage(signatureData, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
     }
 
     yPos += signatureBoxHeight + 6;

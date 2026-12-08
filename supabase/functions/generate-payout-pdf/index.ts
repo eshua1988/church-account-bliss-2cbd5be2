@@ -133,22 +133,18 @@ Deno.serve(async (req) => {
 
     // Recipient signature box
     const signatureBoxWidth = 155;
-    const signatureBoxHeight = 26;
+    // Keep enough vertical space for a readable handwritten signature.
+    const signatureBoxHeight = 34;
     doc.setDrawColor(0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
-    doc.setFontSize(10);
-    doc.text('Odbiorca:', leftMargin + 3, yPos + 8);
-    if (tx.issued_to) {
-      doc.setFontSize(9);
-      doc.text(tx.issued_to, leftMargin + 3, yPos + 16, {
-        maxWidth: signatureDividerX - leftMargin - 6,
-      });
-    }
-    doc.setFontSize(10);
-    doc.text('Podpis odbiorcy:', signatureDividerX + 3, yPos + 8);
+    const recipientSignatureLabel = tx.issued_to
+      ? `Podpis odbiorcy: ${tx.issued_to}`
+      : 'Podpis odbiorcy:';
+    doc.setFontSize(9);
+    doc.text(doc.splitTextToSize(recipientSignatureLabel, signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
 
     // Check if signature exists in Storage
     const sigPath = `${ownerUserId}/${transactionId}/signature.png`;
@@ -165,7 +161,7 @@ Deno.serve(async (req) => {
           binary += String.fromCharCode(sigBytes[i]);
         }
         const sigBase64 = btoa(binary);
-        doc.addImage(`data:image/png;base64,${sigBase64}`, 'PNG', leftMargin + 5, yPos + 2, 140, 36);
+        doc.addImage(`data:image/png;base64,${sigBase64}`, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
       } catch (e) {
         console.error('Failed to embed signature:', e);
       }
@@ -174,7 +170,7 @@ Deno.serve(async (req) => {
     // Separate cashier area below the recipient row. The notification editor
     // writes the cashier's name and signature into these existing cells.
     yPos += signatureBoxHeight + 6;
-    const cashierBoxHeight = 26;
+    const cashierBoxHeight = signatureBoxHeight;
     doc.setDrawColor(0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, cashierBoxHeight, 'S');

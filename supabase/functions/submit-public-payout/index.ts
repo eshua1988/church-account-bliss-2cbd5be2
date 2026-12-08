@@ -368,15 +368,18 @@ async function generateAndUploadPdf(
 
     // Recipient name and signature belong in one framed block.
     const signatureBoxWidth = 155;
-    const signatureBoxHeight = 26;
+    // Keep enough vertical space for a readable handwritten signature.
+    const signatureBoxHeight = 34;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
+    const recipientSignatureLabel = data.issuedTo
+      ? `${L.recipientSig} ${data.issuedTo}`
+      : L.recipientSig;
     doc.setFontSize(9);
-    doc.text(safeText(`Odbiorcy: ${data.issuedTo || ''}`), leftMargin + 3, yPos + 8);
-    doc.text(safeText(L.recipientSig), signatureDividerX + 3, yPos + 8);
+    doc.text(doc.splitTextToSize(safeText(recipientSignatureLabel), signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
 
     // Embed signature: prefer direct base64 payload, fall back to Storage path
     let sigBase64ForEmbed: string | null = null;
@@ -422,7 +425,7 @@ async function generateAndUploadPdf(
 
     if (sigBase64ForEmbed) {
       try {
-        doc.addImage(`data:image/png;base64,${sigBase64ForEmbed}`, 'PNG', signatureDividerX + 3, yPos + 10, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
+        doc.addImage(`data:image/png;base64,${sigBase64ForEmbed}`, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
       } catch (e) {
         console.error('Failed to embed signature in PDF:', e);
       }

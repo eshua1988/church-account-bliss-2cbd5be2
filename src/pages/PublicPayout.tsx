@@ -1396,20 +1396,24 @@ const PublicPayout = () => {
     
 // Recipient signature box
     const signatureBoxWidth = 155;
-    const signatureBoxHeight = 26;
+    // Keep enough vertical space for a readable handwritten signature.
+    const signatureBoxHeight = 34;
     doc.setDrawColor(0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
-    doc.setFontSize(10);
-    doc.text('Podpis odbiorcy:', leftMargin + 3, yPos + 8);
+    const recipientSignatureLabel = formData.issuedTo
+      ? `Podpis odbiorcy: ${formData.issuedTo}`
+      : 'Podpis odbiorcy:';
+    doc.setFontSize(9);
+    doc.text(doc.splitTextToSize(recipientSignatureLabel, signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
 
     // Use saved signatureDataUrl (persists even when canvas is unmounted on step 4)
     const sigData = signatureDataUrl || (signatureCanvasRef.current ? signatureCanvasRef.current.toDataURL('image/png') : null);
     if (sigData) {
       try {
-        doc.addImage(sigData, 'PNG', signatureDividerX + 5, yPos + 4, signatureBoxWidth - (signatureDividerX - leftMargin) - 10, signatureBoxHeight - 8);
+        doc.addImage(sigData, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
       } catch (e) {
         console.warn('Could not add signature image:', e);
       }
