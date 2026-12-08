@@ -177,6 +177,7 @@ Deno.serve(async (req) => {
     const missingTransactions = []
     const extraTransactions = []
     const allSyncDebug = []
+    const closedSessionBanks = new Set()
 
     for (const conn of connections) {
       const connBankName = conn.bank_name || 'PKO BP'
@@ -201,6 +202,11 @@ Deno.serve(async (req) => {
               }))
               await db.from('bank_connections').update({ accounts: accountsInfo })
                 .eq('user_id', user_id).eq('bank_name', connBankName)
+            }
+          } else if (sessRes.status === 401) {
+            const sessionError = await sessRes.text()
+            if (/CLOSED_SESSION|session is closed/i.test(sessionError)) {
+              closedSessionBanks.add(connBankName)
             }
           }
         } catch (e) {
@@ -250,6 +256,9 @@ Deno.serve(async (req) => {
         try { txData = JSON.parse(txText) } catch {}
 
         if (!txRes.ok) {
+          if (txRes.status === 401 && /CLOSED_SESSION|session is closed/i.test(txText)) {
+            closedSessionBanks.add(connBankName)
+          }
           syncDebug.push({ uid, page: pageCount, status: txRes.status, error: txText.slice(0,200) })
           break
         }
@@ -533,7 +542,11 @@ Deno.serve(async (req) => {
       removed_extra: totalRemovedExtra,
       missing_transactions: totalImported > 0 ? [] : missingTransactions,
       extra_transactions: totalRemovedExtra > 0 ? [] : extraTransactions,
-      errors: allSyncDebug.filter(d => d.insert_error).map(d => d.insert_error),
+      reauthorization_required: [...closedSessionBanks],
+      errors: [
+        ...allSyncDebug.filter(d => d.insert_error).map(d => d.insert_error),
+        ...[...closedSessionBanks].map(bank => `Сессия банка ${bank} завершена. Нажмите «Переподключить банк» и подтвердите вход в банке.`),
+      ],
       date_from: connections.map(c => c.last_sync_at ? new Date(c.last_sync_at).toISOString().split('T')[0] : '2020-01-01').join(', '),
       banks: connections.map(c => c.bank_name),
       debug: allSyncDebug,

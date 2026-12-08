@@ -324,6 +324,15 @@ const Index = () => {
         throw new Error(json?.error || `HTTP ${response.status}`);
       }
 
+      const reauthorizationBanks = Array.isArray(json.reauthorization_required)
+        ? json.reauthorization_required.filter(Boolean)
+        : [];
+      if (reauthorizationBanks.length > 0) {
+        const details = `Сессия ${reauthorizationBanks.join(', ')} завершена. Откройте Настройки → Банки Польши и нажмите значок цепочки у банка, затем подтвердите вход в банке.`;
+        toast({ title: 'Нужно переподключить банк', description: details, variant: 'destructive' });
+        return { id: 'bank', title: 'Импорт из банка', status: 'error', details: [details] };
+      }
+
       if (json.imported > 0) {
         toast({ title: 'Банк синхронизирован', description: `Добавлено ${json.imported} новых транзакций` });
       }
