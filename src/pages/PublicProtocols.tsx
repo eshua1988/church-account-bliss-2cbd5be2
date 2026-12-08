@@ -145,7 +145,18 @@ export default function PublicProtocols() {
         settingsLoaded.current = true;
         setValid(true);
     }
-    catch {
+    catch (error) {
+        // An expired protocol-only session must not make an otherwise valid
+        // capability link look deleted. Keep the workspace visible and ask
+        // the owner to sign in again instead.
+        const message = error instanceof Error ? error.message : String(error);
+        if (!isPublicSubmission && /401|Войдите в аккаунт протоколов/i.test(message)) {
+            await protocolAuth.auth.signOut({ scope: 'local' });
+            setProtocolUser(null);
+            setSection('account');
+            setValid(true);
+            return;
+        }
         setValid(false);
     } }, [invoke, protocolUser, isPublicSubmission]);
     useEffect(() => { void reload(); }, [reload]);
