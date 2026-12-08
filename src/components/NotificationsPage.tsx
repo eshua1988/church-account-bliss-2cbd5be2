@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, PlusCircle, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2 } from 'lucide-react';
+import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2 } from 'lucide-react';
 import JSZip from 'jszip';
 import { useNotifications, Notification } from '@/hooks/useNotifications';
 import { useAuth } from '@/contexts/AuthContext';
@@ -11,9 +11,7 @@ import { downloadPdfBlob, openPdfUrl } from '@/lib/pdfDownload';
 import fontkit from '@pdf-lib/fontkit';
 import { ROBOTO_FONT_BASE64 } from '@/lib/robotoFont';
 import { useToast } from '@/hooks/use-toast';
-import { useSupabaseTransactions } from '@/hooks/useSupabaseTransactions';
 import { useSupabaseCategories } from '@/hooks/useSupabaseCategories';
-import { Currency } from '@/types/transaction';
 import { amountInPolishWords, type DepositCurrency } from '@/lib/amountInWords';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -111,7 +109,6 @@ const NotificationCard = ({
   onDelete,
   resolvedDepartment,
   payoutToken,
-  onAddToTransaction,
   onApproveRuleRequest,
   onRejectRuleRequest,
   onArchive,
@@ -129,7 +126,6 @@ const NotificationCard = ({
   onDelete: (id: string) => void;
   resolvedDepartment?: string;
   payoutToken?: string;
-  onAddToTransaction?: (notification: Notification) => void;
   onApproveRuleRequest?: (notification: Notification) => void;
   onRejectRuleRequest?: (notification: Notification) => void;
   onArchive?: (notification: Notification) => void;
@@ -235,7 +231,6 @@ const NotificationCard = ({
     1 + // delete — always
     (!notification.is_read ? 1 : 0) + // mark as read
     (isRuleRequest ? 2 : 0) +
-    (onAddToTransaction && !transactionId && !movedToExpenses ? 1 : 0) +
     (imagesSkipped && payoutUrl ? 1 : 0) +
     ((pdfPath || transactionId) ? 1 : 0) +
     (onArchive && !isArchived && (pdfPath || transactionId) ? 1 : 0) +
@@ -329,18 +324,6 @@ const NotificationCard = ({
         >
           <Pencil className="h-3 w-3" />
           Кассир
-        </Button>
-      )}
-      {onAddToTransaction && !transactionId && !movedToExpenses && !isRuleRequest && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1.5 h-8 px-2.5 text-xs border-primary/40 text-primary hover:bg-primary/10"
-          onClick={() => { onAddToTransaction(notification); doClose(); }}
-          disabled={isSaving}
-        >
-          {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlusCircle className="h-3 w-3" />}
-          {isSaving ? '...' : attachmentsAdded ? 'Переместить' : 'В расход'}
         </Button>
       )}
       {isRuleRequest && onApproveRuleRequest && (
@@ -450,17 +433,6 @@ const NotificationCard = ({
           >
             <Pencil className="h-5 w-5" />
             <span className="text-[11px] font-medium leading-none">Кассир</span>
-          </button>
-        )}
-        {onAddToTransaction && !transactionId && !movedToExpenses && !isRuleRequest && (
-          <button
-            className="flex flex-col items-center justify-center gap-1 text-white bg-blue-600 active:bg-blue-700"
-            style={{ width: `${BTN_W}px` }}
-            onClick={() => { onAddToTransaction(notification); doClose(); }}
-            disabled={isSaving}
-          >
-            {isSaving ? <Loader2 className="h-5 w-5 animate-spin" /> : <PlusCircle className="h-5 w-5" />}
-            <span className="text-[11px] font-medium leading-none">{attachmentsAdded ? 'Переместить' : 'В расход'}</span>
           </button>
         )}
         {isRuleRequest && onApproveRuleRequest && (
@@ -609,7 +581,7 @@ const NotificationCard = ({
           </div>
           {/* Mobile: swipe hint when no swipe yet and there are actions */}
           <div className="flex sm:hidden items-center gap-1 text-xs text-muted-foreground">
-            {(onAddToTransaction || isRuleRequest || imagesSkipped || pdfPath || transactionId) && !isSwiped && (
+            {(isRuleRequest || imagesSkipped || pdfPath || transactionId) && !isSwiped && (
               <span className="flex items-center gap-0.5 opacity-50">← действия</span>
             )}
           </div>
@@ -637,10 +609,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
 
   const { user } = useAuth();
   const { toast } = useToast();
-  // This screen only needs the write helper. Do not start a second bank
-  // dashboard subscription/polling loop when notifications are opened.
-  const { addTransaction } = useSupabaseTransactions([], false);
-  const { categories, getExpenseCategories } = useSupabaseCategories();
+  const { categories } = useSupabaseCategories();
 
   const [activeTab, setActiveTab] = useState<'all' | 'income' | 'no_photos' | 'extension'>('all');
   const [visibleNotificationsLimit, setVisibleNotificationsLimit] = useState(NOTIFICATIONS_PAGE_SIZE);
@@ -1684,95 +1653,6 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     toast({ title: 'Запрос отклонён' });
   };
 
-  // Directly save transaction from notification metadata — no dialog
-  const handleAddToTransaction = async (notification: Notification) => {
-    const meta = notification.metadata;
-    // After receipts are uploaded, “Переместить” only changes the inbox tab.
-    // Do not create a financial transaction: the user may want to keep the PDF
-    // in Expenses for review without changing the accounting balance.
-    if (meta?.attachments_added) {
-      setSavingId(notification.id);
-      try {
-        const { error } = await supabase
-          .from('notifications')
-          .update({
-            metadata: {
-              ...(meta ?? {}),
-              images_skipped: false,
-              moved_to_expenses: true,
-            },
-          })
-          .eq('id', notification.id);
-        if (error) throw error;
-        await refetchNotifications();
-        toast({ title: 'Уведомление перемещено в расходы', description: 'Сумма не добавлена в учёт расходов.' });
-      } catch (error) {
-        console.error(error);
-        toast({ title: 'Ошибка', description: 'Не удалось переместить уведомление', variant: 'destructive' });
-      } finally {
-        setSavingId(null);
-      }
-      return;
-    }
-
-    const amount = meta?.amount;
-    const currency = (meta?.currency as Currency) ?? 'PLN';
-    if (!amount) {
-      toast({ title: 'Нет суммы в уведомлении', variant: 'destructive' });
-      return;
-    }
-
-    const cats = getExpenseCategories();
-    // Try to match category: first by category_id, then by department_name, fallback to first
-    const deptName = meta?.department_name as string | undefined;
-    const preselectedCat = meta?.category_id
-      ? cats.find(c => c.id === (meta.category_id as string))
-      : deptName
-        ? cats.find(c => c.name === deptName)
-        : undefined;
-    const categoryId = preselectedCat?.id ?? cats[0]?.id;
-    if (!categoryId) {
-      toast({ title: 'Нет категорий расходов', description: 'Добавьте категорию в настройках', variant: 'destructive' });
-      return;
-    }
-
-    setSavingId(notification.id);
-    try {
-      const txDate = (meta?.date as string)
-        ? new Date(meta.date as string)
-        : new Date();
-
-      const saved = await addTransaction({
-        type: 'expense',
-        amount: parseFloat(String(amount)),
-        currency,
-        category: categoryId as any,
-        description: (meta?.basis as string) || undefined,
-        date: txDate,
-        issuedTo: (meta?.issued_to as string) || undefined,
-        amountInWords: (meta?.amount_in_words as string) || undefined,
-        decisionNumber: (meta?.decision_number as string) || undefined,
-        departmentName: (meta?.department_name as string) || undefined,
-        bankTitle: (meta?.basis as string) || undefined,
-      });
-
-      // Write transaction_id back to notification metadata
-      if (saved?.id) {
-        await supabase
-          .from('notifications')
-          .update({ metadata: { ...(meta ?? {}), transaction_id: saved.id, images_skipped: false, attachments_added: false } })
-          .eq('id', notification.id);
-      }
-
-      toast({ title: 'Расход записан', description: `${amount} ${currency}` });
-    } catch (e) {
-      console.error(e);
-      toast({ title: 'Ошибка', description: 'Не удалось добавить транзакцию', variant: 'destructive' });
-    } finally {
-      setSavingId(null);
-    }
-  };
-
   useEffect(() => {
     if (!user) return;
     supabase
@@ -2321,7 +2201,6 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
               onDelete={deleteNotification}
               resolvedDepartment={deptMap[notification.metadata?.transaction_id as string] || undefined}
               payoutToken={notification.metadata?.link_token || fallbackToken}
-              onAddToTransaction={handleAddToTransaction}
               onApproveRuleRequest={handleApproveRuleRequest}
               onRejectRuleRequest={handleRejectRuleRequest}
               onArchive={activeTab === 'extension' ? undefined : setArchiveTarget}
