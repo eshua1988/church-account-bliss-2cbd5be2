@@ -1063,10 +1063,11 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     const isProtocolExpenseOrder = Boolean(meta.source_protocol_id || meta.protocol_document_id || originalCashierLabel.x >= 64);
     const rowX = isProtocolExpenseOrder ? 58 : 20 * mmX;
     const rowWidth = isProtocolExpenseOrder ? pageWidth - 116 : 155 * mmX;
-    // New payout forms reserve a taller row so the cashier's handwritten
-    // signature remains legible in the final document.
-    const rowHeight = isProtocolExpenseOrder ? 70 : 34 * mmY;
-    const dividerX = rowX + rowWidth * 0.58;
+    // Public payout PDFs use a 38 mm high signature row. Keep the exact same
+    // height and 60/40 split as the recipient row, otherwise a signed cashier
+    // block leaves the original border visible or shifts its divider.
+    const rowHeight = isProtocolExpenseOrder ? 70 : 38 * mmY;
+    const dividerX = rowX + rowWidth * 0.6;
     // The first (highest) matching label belongs to the original form. Older
     // saves could add a second lower cashier block, so it must not become the
     // new drawing target.
@@ -1107,7 +1108,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       const existingTop = labelY + Math.max(18, 8 * mmY);
       const legacyRowX = 20 * mmX;
       const legacyRowWidth = 155 * mmX;
-      const legacyRowHeight = 34 * mmY;
+      const legacyRowHeight = 38 * mmY;
       const clearX = Math.min(rowX, legacyRowX) - 2 * mmX;
       const clearRight = Math.max(rowX + rowWidth, legacyRowX + legacyRowWidth) + 2 * mmX;
       const clearBottom = labelY + Math.min(18 - rowHeight, 8 * mmY - legacyRowHeight) - 2 * mmY;

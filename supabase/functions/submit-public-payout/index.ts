@@ -353,8 +353,11 @@ async function generateAndUploadPdf(
       yPos += rowHeight;
     };
 
-    drawRow(L.account, data.decisionNumber || '');
-    drawRow(L.accountHolderName, data.accountHolderName || '');
+    const transferLines = [data.accountHolderName || '', data.decisionNumber || ''].filter(Boolean);
+    const transferHeight = transferLines.length > 1 ? rowHeight * 1.65 : rowHeight;
+    drawCell(leftMargin, yPos, labelColWidth, transferHeight, safeText(L.account), true, true);
+    drawMultilineCell(leftMargin + labelColWidth, yPos, valueColWidth, transferHeight, transferLines.join('\n'));
+    yPos += transferHeight;
     drawRow(L.department, data.departmentName || '');
 
     // Basis (multiline)
@@ -373,20 +376,21 @@ async function generateAndUploadPdf(
     drawMultilineCell(leftMargin + labelColWidth, yPos, valueColWidth, wordsHeight, data.amountInWords || '');
     yPos += wordsHeight + 10;
 
-    // Recipient name and signature belong in one framed block.
+    // Recipient name sits beneath its label; both signature blocks share the
+    // same dimensions and divider position.
     const signatureBoxWidth = 155;
-    // Keep enough vertical space for a readable handwritten signature.
-    const signatureBoxHeight = 34;
+    const signatureBoxHeight = 38;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
-    const recipientSignatureLabel = data.issuedTo
-      ? `${L.recipientSig} ${data.issuedTo}`
-      : L.recipientSig;
     doc.setFontSize(9);
-    doc.text(doc.splitTextToSize(safeText(recipientSignatureLabel), signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
+    doc.text(safeText(L.recipientSig), leftMargin + 3, yPos + 8);
+    if (data.issuedTo) {
+      doc.setFontSize(12);
+      doc.text(doc.splitTextToSize(safeText(data.issuedTo), signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 18);
+    }
 
     // Embed signature: prefer direct base64 payload, fall back to Storage path
     let sigBase64ForEmbed: string | null = null;
@@ -432,7 +436,14 @@ async function generateAndUploadPdf(
 
     if (sigBase64ForEmbed) {
       try {
-        doc.addImage(`data:image/png;base64,${sigBase64ForEmbed}`, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
+        const signatureDataUrl = `data:image/png;base64,${sigBase64ForEmbed}`;
+        const properties = doc.getImageProperties(signatureDataUrl);
+        const maxWidth = signatureBoxWidth - (signatureDividerX - leftMargin) - 6;
+        const maxHeight = signatureBoxHeight - 8;
+        const scale = Math.min(maxWidth / properties.width, maxHeight / properties.height);
+        const width = properties.width * scale;
+        const height = properties.height * scale;
+        doc.addImage(signatureDataUrl, 'PNG', signatureDividerX + 3 + (maxWidth - width) / 2, yPos + 4 + (maxHeight - height) / 2, width, height);
       } catch (e) {
         console.error('Failed to embed signature in PDF:', e);
       }

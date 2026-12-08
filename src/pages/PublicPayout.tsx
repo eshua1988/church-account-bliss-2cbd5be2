@@ -1333,6 +1333,41 @@ const PublicPayout = () => {
       drawCell(leftMargin, y, labelColWidth, height, label, { fill: true });
       drawCell(leftMargin + labelColWidth, y, valueColWidth, height, value);
     };
+
+    const addSignatureImage = async (dataUrl: string, x: number, y: number, maxWidth: number, maxHeight: number) => {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('Could not read signature image'));
+        image.src = dataUrl;
+      });
+      const source = document.createElement('canvas');
+      source.width = image.naturalWidth || image.width;
+      source.height = image.naturalHeight || image.height;
+      const context = source.getContext('2d', { willReadFrequently: true });
+      if (!context || !source.width || !source.height) return;
+      context.drawImage(image, 0, 0, source.width, source.height);
+      const pixels = context.getImageData(0, 0, source.width, source.height).data;
+      let left = source.width, top = source.height, right = -1, bottom = -1;
+      for (let py = 0; py < source.height; py += 1) for (let px = 0; px < source.width; px += 1) {
+        const pixel = (py * source.width + px) * 4;
+        const brightness = (pixels[pixel] + pixels[pixel + 1] + pixels[pixel + 2]) / 3;
+        if (pixels[pixel + 3] > 16 && brightness < 245) {
+          left = Math.min(left, px); top = Math.min(top, py); right = Math.max(right, px); bottom = Math.max(bottom, py);
+        }
+      }
+      if (right < left || bottom < top) return;
+      const padding = Math.max(8, Math.round(Math.max(right - left, bottom - top) * 0.08));
+      const cropLeft = Math.max(0, left - padding), cropTop = Math.max(0, top - padding);
+      const cropWidth = Math.min(source.width, right + padding + 1) - cropLeft;
+      const cropHeight = Math.min(source.height, bottom + padding + 1) - cropTop;
+      const cropped = document.createElement('canvas');
+      cropped.width = cropWidth; cropped.height = cropHeight;
+      cropped.getContext('2d')?.drawImage(source, cropLeft, cropTop, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+      const scale = Math.min(maxWidth / cropWidth, maxHeight / cropHeight);
+      const width = cropWidth * scale, height = cropHeight * scale;
+      doc.addImage(cropped.toDataURL('image/png'), 'PNG', x + (maxWidth - width) / 2, y + (maxHeight - height) / 2, width, height);
+    };
     
     // Header
     doc.setFontSize(11);
@@ -1372,15 +1407,17 @@ const PublicPayout = () => {
       yPos += 4;
     }
     
-    // Main table rows
-    drawTableRow(yPos, 'Wydano (imię i nazwisko)', formData.issuedTo);
-    yPos += rowHeight;
-    
-    drawTableRow(yPos, 'Konto do przelewu', formData.bankAccount);
-    yPos += rowHeight;
-
-    drawTableRow(yPos, 'Imię i nazwisko właściciela konta', formData.accountHolderName);
-    yPos += rowHeight;
+    // The account owner and transfer details are kept together. The recipient
+    // is printed below their signature rather than duplicated in this table.
+    const transferLines = [formData.accountHolderName.trim(), formData.bankAccount.trim()].filter(Boolean);
+    const transferHeight = transferLines.length > 1 ? rowHeight * 1.65 : rowHeight;
+    drawCell(leftMargin, yPos, labelColWidth, transferHeight, 'Konto do przelewu', { fill: true });
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.3);
+    doc.rect(leftMargin + labelColWidth, yPos, valueColWidth, transferHeight, 'S');
+    doc.setFontSize(10);
+    doc.text(transferLines, leftMargin + labelColWidth + cellPadding, yPos + transferHeight / 2 - (transferLines.length - 1) * 3 + 3);
+    yPos += transferHeight;
     
     drawTableRow(yPos, 'Nazwa działu', formData.departmentName);
     yPos += rowHeight;
@@ -1409,32 +1446,32 @@ const PublicPayout = () => {
     doc.text(wordsLines, leftMargin + labelColWidth + cellPadding, yPos + cellPadding + 6);
     yPos += wordsHeight + 15;
     
-// Recipient signature box
+    // Recipient and cashier blocks use the same geometry, so their borders and
+    // dividers always align. The recipient's name sits below its label.
     const signatureBoxWidth = 155;
-    // Keep enough vertical space for a readable handwritten signature.
-    const signatureBoxHeight = 34;
+    const signatureBoxHeight = 38;
     doc.setDrawColor(0);
     doc.setLineWidth(0.5);
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     const signatureDividerX = leftMargin + Math.round(signatureBoxWidth * 0.6);
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
-    const recipientSignatureLabel = formData.issuedTo
-      ? `Podpis odbiorcy: ${formData.issuedTo}`
-      : 'Podpis odbiorcy:';
     doc.setFontSize(9);
-    doc.text(doc.splitTextToSize(recipientSignatureLabel, signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 8);
+    doc.text('Podpis odbiorcy:', leftMargin + 3, yPos + 8);
+    if (formData.issuedTo.trim()) {
+      doc.setFontSize(12);
+      doc.text(doc.splitTextToSize(formData.issuedTo.trim(), signatureDividerX - leftMargin - 6), leftMargin + 3, yPos + 18);
+    }
 
     // Use saved signatureDataUrl (persists even when canvas is unmounted on step 4)
     const sigData = signatureDataUrl || (signatureCanvasRef.current ? signatureCanvasRef.current.toDataURL('image/png') : null);
     if (sigData) {
       try {
-        doc.addImage(sigData, 'PNG', signatureDividerX + 3, yPos + 9, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 12);
+        await addSignatureImage(sigData, signatureDividerX + 3, yPos + 4, signatureBoxWidth - (signatureDividerX - leftMargin) - 6, signatureBoxHeight - 8);
       } catch (e) {
         console.warn('Could not add signature image:', e);
       }
     }
 
-    // Cashier signature box — identical to the recipient block above.
     yPos += signatureBoxHeight + 6;
     doc.rect(leftMargin, yPos, signatureBoxWidth, signatureBoxHeight, 'S');
     doc.line(signatureDividerX, yPos, signatureDividerX, yPos + signatureBoxHeight);
