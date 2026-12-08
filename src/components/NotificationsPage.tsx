@@ -103,6 +103,58 @@ const downloadProtectedPdf = async (
   return response.blob();
 };
 
+// Signature canvases keep a large transparent/white margin around the ink.
+// Embedding that whole canvas makes the actual handwritten stroke look tiny.
+// Crop it first, preserving a small safe padding, so it fills the PDF cell
+// without being stretched.
+const cropSignatureDataUrl = async (dataUrl: string) => {
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error('Не удалось обработать подпись'));
+    image.src = dataUrl;
+  });
+
+  const source = document.createElement('canvas');
+  source.width = image.naturalWidth || image.width;
+  source.height = image.naturalHeight || image.height;
+  const sourceContext = source.getContext('2d', { willReadFrequently: true });
+  if (!sourceContext || source.width === 0 || source.height === 0) return dataUrl;
+  sourceContext.drawImage(image, 0, 0, source.width, source.height);
+
+  const pixels = sourceContext.getImageData(0, 0, source.width, source.height).data;
+  let left = source.width;
+  let top = source.height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < source.height; y += 1) {
+    for (let x = 0; x < source.width; x += 1) {
+      const index = (y * source.width + x) * 4;
+      const alpha = pixels[index + 3];
+      const brightness = (pixels[index] + pixels[index + 1] + pixels[index + 2]) / 3;
+      // White canvas background is ignored; any visible darker pen stroke is kept.
+      if (alpha > 16 && brightness < 245) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
+    }
+  }
+  if (right < left || bottom < top) return dataUrl;
+
+  const padding = Math.max(12, Math.round(Math.max(right - left, bottom - top) * 0.08));
+  const cropLeft = Math.max(0, left - padding);
+  const cropTop = Math.max(0, top - padding);
+  const cropRight = Math.min(source.width, right + padding + 1);
+  const cropBottom = Math.min(source.height, bottom + padding + 1);
+  const cropped = document.createElement('canvas');
+  cropped.width = cropRight - cropLeft;
+  cropped.height = cropBottom - cropTop;
+  cropped.getContext('2d')?.drawImage(source, cropLeft, cropTop, cropped.width, cropped.height, 0, 0, cropped.width, cropped.height);
+  return cropped.toDataURL('image/png');
+};
+
 const NotificationCard = ({
   notification,
   onMarkAsRead,
@@ -152,12 +204,10 @@ const NotificationCard = ({
   const receipts = Array.isArray(notification.metadata?.receipts)
     ? notification.metadata.receipts as Array<Record<string, unknown>>
     : [];
-  // Payouts (including items without attachments) keep this flag on the
-  // notification. Income receipts keep it inside each receipt. Hide the
-  // action when the entire document has been signed.
-  const cashierSigned = Boolean(notification.metadata?.cashier_signed)
-    || (isDeposit && receipts.length > 0 && receipts.every(receipt => Boolean(receipt.cashier_signed)));
-  const canSignAsCashier = !cashierSigned;
+  // Signing again replaces the existing cashier area, rather than adding a
+  // second signature. Keeping the action available lets a cashier correct an
+  // older PDF after changing a signature or fixing its rendering.
+  const canSignAsCashier = true;
   const receiptCount = Math.max(
     1,
     Number(notification.metadata?.receipt_count)
@@ -947,8 +997,11 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const savePayoutCashierPdf = async (clearSignature = false) => {
     if (!depositPdfTarget || (!clearSignature && !cashierName.trim())) return;
     const cashierNameToSave = cashierName.trim();
-    const cashierSignatureDataUrl = !clearSignature && cashierSignatureRef.current
+    const rawCashierSignatureDataUrl = !clearSignature && cashierSignatureRef.current
       ? cashierSignatureRef.current.toDataURL('image/png')
+      : null;
+    const cashierSignatureDataUrl = rawCashierSignatureDataUrl
+      ? await cropSignatureDataUrl(rawCashierSignatureDataUrl)
       : null;
     const meta = depositPdfTarget.metadata || {};
     const pdfPath = String(meta.pdf_path || '');
@@ -1035,6 +1088,19 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       });
     }
 
+    // Earlier signer versions occasionally left a duplicate lower border.
+    // The regular payout has no content below the cashier box, so clear that
+    // legacy area before drawing the canonical single cashier row.
+    if (!isProtocolExpenseOrder) {
+      page.drawRectangle({
+        x: rowX - 2 * mmX,
+        y: rowBottom - 28 * mmY,
+        width: rowWidth + 4 * mmX,
+        height: 28 * mmY,
+        color: rgb(1, 1, 1),
+      });
+    }
+
     cashierLabels.forEach(({ y: labelY }) => {
       // Remove both the canonical row and the old public-link row. This also
       // repairs PDFs already signed before protocol orders were recognized.
@@ -1098,8 +1164,11 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const saveDepositPdf = async (clearSignature = false) => {
     if (!depositPdfTarget || (!clearSignature && !cashierName.trim())) return;
     const cashierNameToSave = cashierName.trim();
-    const cashierSignatureDataUrl = !clearSignature && cashierSignatureRef.current
+    const rawCashierSignatureDataUrl = !clearSignature && cashierSignatureRef.current
       ? cashierSignatureRef.current.toDataURL('image/png')
+      : null;
+    const cashierSignatureDataUrl = rawCashierSignatureDataUrl
+      ? await cropSignatureDataUrl(rawCashierSignatureDataUrl)
       : null;
     if (depositPdfTarget.type === 'payout') {
       setSavingId(depositPdfTarget.id);
