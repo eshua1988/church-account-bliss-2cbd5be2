@@ -79,7 +79,9 @@ const Index = () => {
   const { toast } = useToast();
   const isMobile = useIsMobile();
   const [availableYears, setAvailableYears] = useState<number[]>([]);
-  const [selectedYears, setSelectedYears] = useState<number[]>([]);
+  // Do not start with an unfiltered full-history bank request while the list
+  // of available years is still being loaded.
+  const [selectedYears, setSelectedYears] = useState<number[]>([new Date().getFullYear()]);
   const yearsInitializedForUser = useRef<string | null>(null);
 
   useEffect(() => {

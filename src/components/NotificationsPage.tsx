@@ -637,7 +637,9 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
 
   const { user } = useAuth();
   const { toast } = useToast();
-  const { addTransaction } = useSupabaseTransactions();
+  // This screen only needs the write helper. Do not start a second bank
+  // dashboard subscription/polling loop when notifications are opened.
+  const { addTransaction } = useSupabaseTransactions([], false);
   const { categories, getExpenseCategories } = useSupabaseCategories();
 
   const [activeTab, setActiveTab] = useState<'all' | 'income' | 'no_photos' | 'extension'>('all');

@@ -68,7 +68,7 @@ const mapDbToTransaction = (dbTx: DbTransaction): Transaction => ({
   comment: dbTx.comment || undefined,
 });
 
-export const useSupabaseTransactions = (selectedYears: number[] = []) => {
+export const useSupabaseTransactions = (selectedYears: number[] = [], loadData = true) => {
   const { user, session } = useAuth();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -151,6 +151,10 @@ export const useSupabaseTransactions = (selectedYears: number[] = []) => {
   // Realtime keeps active devices in sync. Poll only when its channel cannot
   // connect, rather than continually duplicating successful realtime traffic.
   useEffect(() => {
+    if (!loadData) {
+      setLoading(false);
+      return;
+    }
     if (!user) return;
 
     fetchTransactions();
@@ -198,7 +202,7 @@ export const useSupabaseTransactions = (selectedYears: number[] = []) => {
       supabase.removeChannel(channel);
       stopPolling();
     };
-  }, [user, fetchTransactions]);
+  }, [user, fetchTransactions, loadData]);
 
   const addTransaction = useCallback(async (transaction: Omit<Transaction, 'id' | 'createdAt'>) => {
     if (!user) throw new Error('User not authenticated');
