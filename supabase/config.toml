@@ -49,3 +49,8 @@ verify_jwt = false
 
 [functions.dashboard-data]
 verify_jwt = false
+
+# Public protocol links are opened by recipients who do not have an account.
+# Authentication for private protocol actions is performed in the function.
+[functions.public-protocols]
+verify_jwt = false
