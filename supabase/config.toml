@@ -61,3 +61,8 @@ verify_jwt = false
 # Authentication for private protocol actions is performed in the function.
 [functions.public-protocols]
 verify_jwt = false
+
+# This function receives browser CORS preflights, then validates the signed-in
+# owner itself before scanning either document store.
+[functions.restore-payout-notifications]
+verify_jwt = false
