@@ -774,6 +774,14 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (invokeError) throw new Error(invokeError.message || 'Ошибка вызова восстановления PDF.');
+      if (data?.started) {
+        toast({
+          title: 'Восстановление PDF запущено',
+          description: 'Файлы добавляются в уведомления в фоне. Список обновится автоматически.',
+        });
+        window.setTimeout(() => void refetchNotifications(), 4_000);
+        return;
+      }
       await refetchNotifications();
       const recovered = Number(data?.recovered || 0);
       toast({
