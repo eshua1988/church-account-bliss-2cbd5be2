@@ -765,38 +765,76 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       if (!sessionData.session?.access_token) {
         throw new Error('Сессия истекла. Войдите в аккаунт заново и повторите восстановление.');
       }
-      // Do not use functions.invoke here. Some PWA/Supabase client versions
-      // emit two Authorization values for an Edge Function call, which the
-      // gateway rejects before the function can add its CORS headers. Send one
-      // explicit owner token instead; the function validates it server-side.
-      const supabaseUrl = (supabase as any).supabaseUrl as string;
-      const supabaseKey = (supabase as any).supabaseKey as string;
-      const response = await fetch(`${supabaseUrl}/functions/v1/restore-payout-notifications`, {
-        method: 'POST',
-        headers: {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${sessionData.session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
+      const userId = sessionData.session.user.id;
+      // The archive is the durable index for historical PDFs.  Recover cards
+      // directly from it instead of invoking an Edge Function: installed PWAs
+      // can otherwise lose the POST response at the gateway before CORS headers
+      // are returned. Files are not copied or modified here.
+      const [{ data: archiveEntries, error: archiveError }, { data: existing, error: existingError }] = await Promise.all([
+        (supabase as any).from('pdf_archive_entries')
+          .select('source_pdf_path, type, amount, currency, department_name, basis, issued_to, document_date')
+          .eq('user_id', userId)
+          .not('source_pdf_path', 'is', null),
+        supabase.from('notifications').select('metadata').eq('user_id', userId),
+      ]);
+      if (archiveError) throw archiveError;
+      if (existingError) throw existingError;
+
+      const knownPaths = new Set((existing || []).flatMap(({ metadata }) => {
+        const value = metadata as Record<string, unknown> | null;
+        return [value?.pdf_path, value?.source_pdf_path].filter((path): path is string => typeof path === 'string');
+      }));
+      const byPath = new Map<string, any[]>();
+      for (const entry of archiveEntries || []) {
+        const path = String(entry.source_pdf_path || '');
+        if (!path || knownPaths.has(path)) continue;
+        byPath.set(path, [...(byPath.get(path) || []), entry]);
+      }
+
+      const recovered = [...byPath.entries()].map(([pdfPath, entries]) => {
+        const archive = entries[0];
+        const receipts = entries.map(entry => ({
+          amount: entry.amount,
+          currency: entry.currency,
+          department_name: entry.department_name,
+          basis: entry.basis,
+          issued_to: entry.issued_to,
+          date: entry.document_date,
+          pdf_path: pdfPath,
+        }));
+        return {
+          user_id: userId,
+          title: archive.type === 'income' ? 'Восстановленный приходный ордер' : 'Восстановленный расходный ордер',
+          message: archive.issued_to ? `PDF восстановлен: ${archive.issued_to}` : 'PDF восстановлен из архива.',
+          type: archive.type === 'income' ? 'deposit' : 'payout',
+          is_read: false,
+          metadata: {
+            pdf_path: pdfPath,
+            file_name: pdfPath.split('/').pop() || 'document.pdf',
+            images_skipped: true,
+            recovered_at: new Date().toISOString(),
+            recovered_source: 'archive',
+            amount: archive.amount,
+            currency: archive.currency,
+            department_name: archive.department_name,
+            basis: archive.basis,
+            issued_to: archive.issued_to,
+            document_date: archive.document_date,
+            ...(receipts.length > 1 ? { receipts } : {}),
+          },
+        };
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Ошибка вызова восстановления PDF (HTTP ${response.status}).`);
-      if (data?.started) {
-        toast({
-          title: 'Восстановление PDF запущено',
-          description: 'Файлы добавляются в уведомления в фоне. Список обновится автоматически.',
-        });
-        window.setTimeout(() => void refetchNotifications(), 4_000);
-        return;
+
+      for (let offset = 0; offset < recovered.length; offset += 250) {
+        const { error } = await supabase.from('notifications').insert(recovered.slice(offset, offset + 250) as any);
+        if (error) throw error;
       }
       await refetchNotifications();
-      const recovered = Number(data?.recovered || 0);
       toast({
-        title: recovered ? 'PDF-уведомления восстановлены' : 'Новых PDF для восстановления нет',
-        description: recovered
-          ? `Восстановлено записей: ${recovered}. Они помечены как непрочитанные.`
-          : `Проверено PDF: ${Number(data?.scanned || 0)}. Все уже имеют записи.`,
+        title: recovered.length ? 'PDF-уведомления восстановлены' : 'Новых PDF для восстановления нет',
+        description: recovered.length
+          ? `Восстановлено записей: ${recovered.length}. Они помечены как непрочитанные.`
+          : 'Все архивные PDF уже имеют уведомления.',
       });
     } catch (error) {
       toast({ title: 'Не удалось восстановить PDF', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
