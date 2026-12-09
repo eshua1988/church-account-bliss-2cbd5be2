@@ -762,8 +762,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     setIsRestoringPdfs(true);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
-      if (!accessToken) {
+      if (!sessionData.session?.access_token) {
         throw new Error('Сессия истекла. Войдите в аккаунт заново и повторите восстановление.');
       }
       // Let the Supabase client compose the Edge Function request.  Apart from
@@ -771,7 +770,6 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       // internals for a publishable key (which can vary between PWA builds).
       const { data, error: invokeError } = await supabase.functions.invoke('restore-payout-notifications', {
         body: {},
-        headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (invokeError) throw new Error(invokeError.message || 'Ошибка вызова восстановления PDF.');
       if (data?.started) {
