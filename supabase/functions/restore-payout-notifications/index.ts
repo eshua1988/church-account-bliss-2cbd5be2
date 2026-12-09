@@ -43,15 +43,8 @@ async function recoverPdfNotifications(supabase: ReturnType<typeof createClient>
 
   const knownPaths = new Set((notifications || []).flatMap(({ metadata }) => pathFromMetadata(metadata as Record<string, unknown> | null)));
   const archiveByPath = new Map((archiveEntries || []).flatMap((entry: any) => entry.source_pdf_path ? [[String(entry.source_pdf_path), entry]] : []));
-  const [legacyPaths, r2Paths] = await Promise.all([
-    listLegacyObjects(supabase, userId),
-    isR2Configured() ? listR2Objects(`${userId}/`) : Promise.resolve([]),
-  ]);
-  const candidates = new Map<string, 'legacy' | 'r2'>();
-  for (const path of legacyPaths) if (pdfPathPattern.test(path)) candidates.set(path, 'legacy');
-  for (const path of r2Paths) if (pdfPathPattern.test(path)) candidates.set(path, 'r2');
-
-  const recovered = [...candidates.entries()]
+  const insertMissing = async (candidates: Map<string, 'archive' | 'legacy' | 'r2'>) => {
+    const recovered = [...candidates.entries()]
     .filter(([path]) => !knownPaths.has(path))
     .map(([pdfPath, source]) => {
       const archive = archiveByPath.get(pdfPath);
@@ -80,12 +73,31 @@ async function recoverPdfNotifications(supabase: ReturnType<typeof createClient>
       };
     });
 
-  // Keep individual inserts small for accounts with many historical PDFs.
-  for (let offset = 0; offset < recovered.length; offset += 250) {
-    const { error } = await supabase.from('notifications').insert(recovered.slice(offset, offset + 250));
-    if (error) throw error;
-  }
-  console.log(`Recovered ${recovered.length} PDF notifications after scanning ${candidates.size} PDFs.`);
+    // Keep individual inserts small for accounts with many historical PDFs.
+    for (let offset = 0; offset < recovered.length; offset += 250) {
+      const { error } = await supabase.from('notifications').insert(recovered.slice(offset, offset + 250));
+      if (error) throw error;
+    }
+    recovered.forEach((notification) => knownPaths.add(notification.metadata.pdf_path));
+    return recovered.length;
+  };
+
+  // Archive rows are the authoritative historical index.  They are much
+  // faster to query than object storage and include pre-R2 PDFs (such as the
+  // missing September documents) together with their accounting metrics.
+  const archiveCandidates = new Map<string, 'archive'>();
+  for (const path of archiveByPath.keys()) archiveCandidates.set(path, 'archive');
+  const archiveRecovered = await insertMissing(archiveCandidates);
+
+  const [legacyPaths, r2Paths] = await Promise.all([
+    listLegacyObjects(supabase, userId),
+    isR2Configured() ? listR2Objects(`${userId}/`) : Promise.resolve([]),
+  ]);
+  const storageCandidates = new Map<string, 'legacy' | 'r2'>();
+  for (const path of legacyPaths) if (pdfPathPattern.test(path)) storageCandidates.set(path, 'legacy');
+  for (const path of r2Paths) if (pdfPathPattern.test(path)) storageCandidates.set(path, 'r2');
+  const storageRecovered = await insertMissing(storageCandidates);
+  console.log(`Recovered ${archiveRecovered + storageRecovered} PDF notifications from ${archiveCandidates.size} archive rows and ${storageCandidates.size} stored PDFs.`);
 }
 
 Deno.serve(async (req) => {
