@@ -761,8 +761,20 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const restorePdfNotifications = async () => {
     setIsRestoringPdfs(true);
     try {
-      const { data, error } = await supabase.functions.invoke('restore-payout-notifications', { method: 'POST' });
-      if (error) throw error;
+      const { data: sessionData } = await supabase.auth.getSession();
+      const supabaseUrl = (supabase as any).supabaseUrl as string;
+      const supabaseKey = (supabase as any).supabaseKey as string;
+      const response = await fetch(`${supabaseUrl}/functions/v1/restore-payout-notifications`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${sessionData.session?.access_token || supabaseKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Ошибка восстановления: HTTP ${response.status}`);
       await refetchNotifications();
       const recovered = Number(data?.recovered || 0);
       toast({
