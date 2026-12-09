@@ -775,12 +775,25 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
           .select('source_pdf_path, type, amount, currency, department_name, basis, issued_to, document_date')
           .eq('user_id', userId)
           .not('source_pdf_path', 'is', null),
-        supabase.from('notifications').select('metadata').eq('user_id', userId),
+        supabase.from('notifications').select('id, metadata').eq('user_id', userId),
       ]);
       if (archiveError) throw archiveError;
       if (existingError) throw existingError;
 
-      const knownPaths = new Set((existing || []).flatMap(({ metadata }) => {
+      // Rebuild only the recovery cards produced from the archive.  Original
+      // notifications are intentionally left untouched, including their
+      // metadata and read state.
+      const replacedRecoveryIds = (existing || [])
+        .filter(({ metadata }) => {
+          const value = metadata as Record<string, unknown> | null;
+          return value?.recovered_source === 'archive' && Boolean(value?.recovered_at);
+        })
+        .map(({ id }) => id);
+      const originalNotifications = (existing || []).filter(({ metadata }) => {
+        const value = metadata as Record<string, unknown> | null;
+        return !(value?.recovered_source === 'archive' && Boolean(value?.recovered_at));
+      });
+      const knownPaths = new Set(originalNotifications.flatMap(({ metadata }) => {
         const value = metadata as Record<string, unknown> | null;
         return [value?.pdf_path, value?.source_pdf_path].filter((path): path is string => typeof path === 'string');
       }));
@@ -804,6 +817,11 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
         }));
         return {
           user_id: userId,
+          // Keep historical PDFs in their real calendar year/month instead of
+          // placing every recovered card on the day the recovery was run.
+          created_at: /^\d{4}-\d{2}-\d{2}$/.test(String(archive.document_date || ''))
+            ? `${archive.document_date}T12:00:00.000Z`
+            : new Date().toISOString(),
           title: archive.type === 'income' ? 'Восстановленный приходный ордер' : 'Восстановленный расходный ордер',
           message: archive.issued_to ? `PDF восстановлен: ${archive.issued_to}` : 'PDF восстановлен из архива.',
           type: archive.type === 'income' ? 'deposit' : 'payout',
@@ -827,6 +845,10 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
 
       for (let offset = 0; offset < recovered.length; offset += 250) {
         const { error } = await supabase.from('notifications').insert(recovered.slice(offset, offset + 250) as any);
+        if (error) throw error;
+      }
+      if (replacedRecoveryIds.length > 0) {
+        const { error } = await supabase.from('notifications').delete().in('id', replacedRecoveryIds);
         if (error) throw error;
       }
       await refetchNotifications();
