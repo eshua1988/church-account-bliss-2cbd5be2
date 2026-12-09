@@ -7,7 +7,9 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
-const pdfPathPattern = /^[0-9a-f-]+\/[0-9a-f-]+\/.+\.pdf$/i;
+// Older uploads used named/month folders instead of a UUID document folder.
+// Every candidate must still remain below the requesting owner's UUID prefix.
+const pdfPathPattern = /^[0-9a-f-]+\/.+\.pdf$/i;
 const pathFromMetadata = (metadata: Record<string, unknown> | null | undefined) => {
   const paths = [metadata?.pdf_path, metadata?.source_pdf_path];
   const receipts = Array.isArray(metadata?.receipts) ? metadata.receipts : [];
