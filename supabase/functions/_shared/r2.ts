@@ -86,6 +86,44 @@ export const r2ObjectExists = async (objectPath: string) => {
   return true;
 };
 
+const decodeXml = (value: string) => value
+  .replace(/&amp;/g, '&')
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"')
+  .replace(/&#39;/g, "'");
+
+/** List object keys below a prefix. Used only by owner-authorized recovery. */
+export const listR2Objects = async (prefix: string, maxPages = 20) => {
+  const endpoint = required('R2_ENDPOINT').replace(/\/$/, '');
+  const bucket = required('R2_BUCKET');
+  const client = new AwsClient({
+    accessKeyId: required('R2_ACCESS_KEY_ID'),
+    secretAccessKey: required('R2_SECRET_ACCESS_KEY'),
+    service: 's3',
+    region: 'auto',
+  });
+  const keys: string[] = [];
+  let continuationToken: string | null = null;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const url = new URL(`${endpoint}/${bucket}`);
+    url.searchParams.set('list-type', '2');
+    url.searchParams.set('prefix', prefix);
+    url.searchParams.set('max-keys', '1000');
+    if (continuationToken) url.searchParams.set('continuation-token', continuationToken);
+    const response = await client.fetch(url.toString(), { method: 'GET' });
+    if (!response.ok) throw new Error(`R2 list failed: HTTP ${response.status}`);
+    const xml = await response.text();
+    for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) keys.push(decodeXml(match[1]));
+    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+    const tokenMatch = xml.match(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/);
+    if (!truncated || !tokenMatch) break;
+    continuationToken = decodeXml(tokenMatch[1]);
+  }
+  return keys;
+};
+
 export const uploadToR2 = async (objectPath: string, body: BodyInit, contentType: string) => {
   const endpoint = required('R2_ENDPOINT').replace(/\/$/, '');
   const bucket = required('R2_BUCKET');

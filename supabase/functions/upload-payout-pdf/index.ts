@@ -68,7 +68,8 @@ Deno.serve(async (req) => {
 
   try {
     // GET requests: action=sign (download URL), action=upload-url (existing
-    // path) or action=prepare-upload (new anonymous public-payout upload).
+    // path), action=owner-upload-url (authenticated archive edit), or
+    // action=prepare-upload (new anonymous public-payout upload).
     if (req.method === 'GET') {
       const url = new URL(req.url);
       const action = url.searchParams.get('action');
@@ -83,6 +84,40 @@ Deno.serve(async (req) => {
       const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
       const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
       const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+      if (action === 'owner-upload-url') {
+        const userId = url.searchParams.get('userId');
+        const authorization = req.headers.get('authorization') || '';
+        if (!userId || !authorization.startsWith('Bearer ') || !filePath.startsWith(`${userId}/`)) {
+          return new Response(JSON.stringify({ error: 'Forbidden' }), {
+            status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        const { data: authData, error: authError } = await supabase.auth.getUser(authorization.slice('Bearer '.length));
+        if (authError || authData.user?.id !== userId) {
+          return new Response(JSON.stringify({ error: 'Forbidden' }), {
+            status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        if (isR2Configured()) {
+          try {
+            return new Response(JSON.stringify({
+              signedUrl: await createR2SignedUrl(filePath, 'PUT', { contentType: 'application/pdf' }),
+            }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+          } catch (error) {
+            console.warn('R2 owner upload URL failed, trying legacy Storage:', error);
+          }
+        }
+        const { data, error } = await supabase.storage.from('documents').createSignedUploadUrl(filePath, { upsert: true });
+        if (error || !data?.signedUrl) {
+          return new Response(JSON.stringify({ error: error?.message || 'Failed to create upload URL' }), {
+            status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ signedUrl: data.signedUrl }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
 
       if (action === 'upload-url' || action === 'prepare-upload') {
         // Require a valid payout link token — derive userId from it (client never knows userId)

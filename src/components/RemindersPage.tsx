@@ -10,6 +10,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ROBOTO_FONT_BASE64 } from '@/lib/robotoFont';
 import { amountInPolishWords } from '@/lib/amountInWords';
+import {
+  downloadProtectedPayoutPdf,
+  getProtectedPayoutPdfUrl,
+  uploadProtectedPayoutPdf,
+} from '@/lib/protectedPayoutPdf';
 
 type Attachment = { path: string; name: string; type: string; source?: 'reminder' | 'archive' };
 type Repeat = 'once' | 'weekly' | 'monthly' | 'yearly';
@@ -131,8 +136,8 @@ export const RemindersPage = () => {
   };
 
   const writePdfPayoutTotal = async (pdfPath: string, total: number, currency: 'PLN' | 'EUR' | 'USD', startedOn?: string, endedOn?: string) => {
-    const { data: originalPdf, error: downloadError } = await supabase.storage.from('documents').download(pdfPath);
-    if (downloadError || !originalPdf) throw downloadError || new Error('Исходный PDF не найден');
+    if (!user) throw new Error('Необходимо войти в аккаунт');
+    const originalPdf = await downloadProtectedPayoutPdf(pdfPath, user.id);
     const { PDFDocument, rgb } = await import('pdf-lib');
     const pdfDoc = await PDFDocument.load(await originalPdf.arrayBuffer());
     pdfDoc.registerFontkit(fontkit);
@@ -156,12 +161,11 @@ export const RemindersPage = () => {
     const note = `Łączna kwota wypłat: ${totalText} (${amountInPolishWords(total, currency)})${endedOn ? ` · Data zakończenia wypłat: ${endedOn}` : ''}`;
     page.drawRectangle({ x: 13 * mmX, y: 9 * mmY, width: 184 * mmX, height: 8 * mmY, color: rgb(1, 1, 1) });
     page.drawText(note, { x: 14 * mmX, y: 12 * mmY, size: 7.2, font, color: rgb(0, 0, 0), maxWidth: 180 * mmX });
-    const { error: uploadError } = await supabase.storage.from('documents').upload(
+    await uploadProtectedPayoutPdf(
       pdfPath,
+      user.id,
       new Blob([await pdfDoc.save() as BlobPart], { type: 'application/pdf' }),
-      { contentType: 'application/pdf', upsert: true },
     );
-    if (uploadError) throw uploadError;
   };
 
   useEffect(() => {
@@ -383,10 +387,15 @@ export const RemindersPage = () => {
   };
 
   const openPreview = async (reminder: Reminder) => {
+    if (!user) return;
     const attachments = reminder.metadata?.attachments || [];
     const entries = await Promise.all(attachments.map(async attachment => {
-      const { data } = await supabase.storage.from('documents').createSignedUrl(attachment.path, 60 * 15);
-      return [attachment.path, data?.signedUrl || ''] as const;
+      try {
+        return [attachment.path, await getProtectedPayoutPdfUrl(attachment.path, user.id)] as const;
+      } catch (error) {
+        console.warn('Could not open reminder attachment:', attachment.path, error);
+        return [attachment.path, ''] as const;
+      }
     }));
     setPreviewUrls(Object.fromEntries(entries.filter(([, url]) => Boolean(url))));
     setPreview(reminder);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2 } from 'lucide-react';
+import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2, RotateCcw } from 'lucide-react';
 import JSZip from 'jszip';
 import { useNotifications, Notification } from '@/hooks/useNotifications';
 import { useAuth } from '@/contexts/AuthContext';
@@ -684,6 +684,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<Set<string>>(new Set());
   const [selectedNotificationIds, setSelectedNotificationIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isRestoringPdfs, setIsRestoringPdfs] = useState(false);
 
   const yearFilteredNotifications = notifications.filter(notification => {
     if (!selectedYears.length) return false;
@@ -754,6 +755,26 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       clearSelection();
     } finally {
       setIsBulkDeleting(false);
+    }
+  };
+
+  const restorePdfNotifications = async () => {
+    setIsRestoringPdfs(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('restore-payout-notifications', { method: 'POST' });
+      if (error) throw error;
+      await refetchNotifications();
+      const recovered = Number(data?.recovered || 0);
+      toast({
+        title: recovered ? 'PDF-уведомления восстановлены' : 'Новых PDF для восстановления нет',
+        description: recovered
+          ? `Восстановлено записей: ${recovered}. Они помечены как непрочитанные.`
+          : `Проверено PDF: ${Number(data?.scanned || 0)}. Все уже имеют записи.`,
+      });
+    } catch (error) {
+      toast({ title: 'Не удалось восстановить PDF', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
+    } finally {
+      setIsRestoringPdfs(false);
     }
   };
 
@@ -1973,6 +1994,10 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
           <Button variant="outline" size="sm" className="hidden sm:inline-flex" onClick={enablePushNotifications}>
             <BellRing className="h-4 w-4 mr-2" />
             {pushActionLabel}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void restorePdfNotifications()} disabled={isRestoringPdfs}>
+            {isRestoringPdfs ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RotateCcw className="h-4 w-4 mr-2" />}
+            Восстановить PDF
           </Button>
           {selectableNotifications.length > 0 && (
             <Button variant="outline" size="sm" onClick={toggleSelectAllCurrentTab}>
