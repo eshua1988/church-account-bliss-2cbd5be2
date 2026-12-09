@@ -30,7 +30,7 @@ async function listLegacyObjects(supabase: ReturnType<typeof createClient>, pref
   return results;
 }
 
-// Scanning a long-lived account can require several paginated R2 and Storage
+// Recovery task protocol v2: scanning a long-lived account can require several paginated R2 and Storage
 // requests.  Keep that work off the browser request: a gateway timeout has no
 // opportunity to add CORS headers, which Chrome then reports as a CORS error.
 async function recoverPdfNotifications(supabase: ReturnType<typeof createClient>, userId: string) {
