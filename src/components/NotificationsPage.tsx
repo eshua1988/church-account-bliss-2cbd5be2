@@ -766,19 +766,14 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
       if (!accessToken) {
         throw new Error('Сессия истекла. Войдите в аккаунт заново и повторите восстановление.');
       }
-      const supabaseUrl = (supabase as any).supabaseUrl as string;
-      const supabaseKey = (supabase as any).supabaseKey as string;
-      const response = await fetch(`${supabaseUrl}/functions/v1/restore-payout-notifications`, {
-        method: 'POST',
-        headers: {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
+      // Let the Supabase client compose the Edge Function request.  Apart from
+      // keeping its platform headers in sync, this avoids reaching into client
+      // internals for a publishable key (which can vary between PWA builds).
+      const { data, error: invokeError } = await supabase.functions.invoke('restore-payout-notifications', {
+        body: {},
+        headers: { Authorization: `Bearer ${accessToken}` },
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Ошибка восстановления: HTTP ${response.status}`);
+      if (invokeError) throw new Error(invokeError.message || 'Ошибка вызова восстановления PDF.');
       await refetchNotifications();
       const recovered = Number(data?.recovered || 0);
       toast({

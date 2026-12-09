@@ -1,7 +1,9 @@
 // The app shell is network-first: users receive a new deployment as soon as
 // they are online, while an installed PWA can still start if the phone has a
 // slow or unavailable connection. API requests are deliberately never cached.
-const APP_SHELL_CACHE = "church-finances-shell-v1";
+// Bump the namespace when changing app-update handling so installed PWAs do
+// not keep serving a shell produced before the recovery request was fixed.
+const APP_SHELL_CACHE = "church-finances-shell-v2";
 const APP_SHELL_FILES = ["./", "./manifest.webmanifest", "./church-finances-text.png"];
 
 self.addEventListener("install", (event) => {
