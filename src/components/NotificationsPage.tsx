@@ -762,13 +762,17 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     setIsRestoringPdfs(true);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) {
+        throw new Error('Сессия истекла. Войдите в аккаунт заново и повторите восстановление.');
+      }
       const supabaseUrl = (supabase as any).supabaseUrl as string;
       const supabaseKey = (supabase as any).supabaseKey as string;
       const response = await fetch(`${supabaseUrl}/functions/v1/restore-payout-notifications`, {
         method: 'POST',
         headers: {
           apikey: supabaseKey,
-          Authorization: `Bearer ${sessionData.session?.access_token || supabaseKey}`,
+          Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
         body: '{}',
