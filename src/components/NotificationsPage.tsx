@@ -461,17 +461,16 @@ const NotificationCard = ({
 
   return (
     <>
-    {/* Mobile swipe wrapper */}
+    {/* On phones notifications are read-only cards. Keeping the action tray
+        hidden prevents it from covering the notification text or being opened
+        accidentally during a normal page scroll. */}
     <div
       className="relative w-full min-w-0 max-w-full touch-pan-y overflow-hidden overscroll-contain rounded-xl bg-card"
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={doClose}
     >
-      {/* Action tray — Telegram-style (mobile only) */}
+      {/* The former mobile swipe tray is deliberately disabled. Actions stay
+          available on desktop and do not obstruct compact phone cards. */}
       <div
-        className="sm:hidden absolute right-0 top-0 bottom-0 flex max-w-full rounded-r-xl overflow-hidden"
+        className="hidden absolute right-0 top-0 bottom-0 max-w-full rounded-r-xl overflow-hidden"
         style={{ width: `${SWIPE_MAX}px` }}
       >
         {onEditDepositDetails && isDeposit && !isRuleRequest && (
@@ -591,8 +590,8 @@ const NotificationCard = ({
             : !notification.is_read ? 'border-primary/40 border-l-4 border-l-primary' : 'border-border'
         )}
         style={{
-          transform: `translateX(-${swipeOffset}px)`,
-          transition: isDragging.current ? 'none' : 'transform 0.2s ease',
+          transform: 'translateX(0)',
+          transition: 'none',
         }}
       >
         {/* Top row: name + unread dot | amount+currency + delete */}
@@ -651,12 +650,6 @@ const NotificationCard = ({
           {/* Desktop buttons — hidden on mobile (use swipe instead) */}
           <div className="hidden sm:flex items-center gap-1.5 flex-wrap justify-end">
             {actionButtons}
-          </div>
-          {/* Mobile: swipe hint when no swipe yet and there are actions */}
-          <div className="flex sm:hidden items-center gap-1 text-xs text-muted-foreground">
-            {(isRuleRequest || imagesSkipped || pdfPath || transactionId) && !isSwiped && (
-              <span className="flex items-center gap-0.5 opacity-50">← действия</span>
-            )}
           </div>
         </div>
       </div>
