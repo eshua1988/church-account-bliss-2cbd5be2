@@ -120,7 +120,22 @@ Deno.serve(async (req) => {
     yPos += basisHeight;
 
     // Amount in words
-    const wordsText = tx.amount_in_words || '';
+    // Old manual entries sometimes contain the exact amount twice on
+    // consecutive lines. Keep the printable value single rather than making
+    // the “Kwota słownie” table look like two separate amounts.
+    const rawWordsText = String(tx.amount_in_words || '').trim();
+    const wordLines = rawWordsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const compactWords = rawWordsText.replace(/\s+/g, ' ').trim();
+    const words = compactWords.split(' ').filter(Boolean);
+    const half = words.length / 2;
+    const isExactDouble = Number.isInteger(half)
+      && half > 0
+      && words.slice(0, half).join(' ') === words.slice(half).join(' ');
+    const wordsText = wordLines.length > 1 && wordLines.every((line) => line === wordLines[0])
+      ? wordLines[0]
+      : isExactDouble
+        ? words.slice(0, half).join(' ')
+        : rawWordsText;
     const wordsLines = doc.splitTextToSize(wordsText, valueColWidth - cellPadding * 2);
     const wordsHeight = Math.max(rowHeight * 2, wordsLines.length * 6 + cellPadding * 2);
     drawCell(leftMargin, yPos, labelColWidth, wordsHeight, 'Kwota slownie', true);

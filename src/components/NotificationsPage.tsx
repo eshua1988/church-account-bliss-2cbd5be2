@@ -193,6 +193,7 @@ const NotificationCard = ({
   const [isDownloading, setIsDownloading] = useState(false);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [isSwiped, setIsSwiped] = useState(false);
+  const swipeOffsetRef = useRef(0);
 
   const { toast } = useToast();
   const transactionId = notification.metadata?.transaction_id as string | undefined;
@@ -295,6 +296,7 @@ const NotificationCard = ({
   useEffect(() => {
     if (!isThisSwiped && isSwiped) {
       setIsSwiped(false);
+      swipeOffsetRef.current = 0;
       setSwipeOffset(0);
     }
   }, [isThisSwiped]);
@@ -302,11 +304,24 @@ const NotificationCard = ({
   // Resync swipe offset when button count changes (e.g. is_read updated → tray shrinks/grows)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (isSwiped) setSwipeOffset(SWIPE_MAX);
+    if (isSwiped) {
+      swipeOffsetRef.current = SWIPE_MAX;
+      setSwipeOffset(SWIPE_MAX);
+    }
   }, [SWIPE_MAX]);
 
-  const doClose = () => { setIsSwiped(false); setSwipeOffset(0); onSwipe?.(null); };
-  const doOpen = () => { setIsSwiped(true); setSwipeOffset(SWIPE_MAX); onSwipe?.(notification.id); };
+  const doClose = () => {
+    setIsSwiped(false);
+    swipeOffsetRef.current = 0;
+    setSwipeOffset(0);
+    onSwipe?.(null);
+  };
+  const doOpen = () => {
+    setIsSwiped(true);
+    swipeOffsetRef.current = SWIPE_MAX;
+    setSwipeOffset(SWIPE_MAX);
+    onSwipe?.(notification.id);
+  };
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
   const isDragging = useRef(false);
@@ -321,15 +336,22 @@ const NotificationCard = ({
     if (!isDragging.current) return;
     const dx = touchStartX.current - e.touches[0].clientX;
     const dy = Math.abs(e.touches[0].clientY - touchStartY.current);
-    if (dy > 15 && dy > Math.abs(dx)) { isDragging.current = false; return; }
+    if (dy > 15 && dy > Math.abs(dx)) {
+      // A normal vertical scroll must never leave action buttons covering a
+      // notification card. This was especially visible on phones.
+      isDragging.current = false;
+      doClose();
+      return;
+    }
     const base = isSwiped ? SWIPE_MAX : 0;
     const next = Math.max(0, Math.min(base + dx, SWIPE_MAX));
+    swipeOffsetRef.current = next;
     setSwipeOffset(next);
   };
 
   const handleTouchEnd = () => {
     isDragging.current = false;
-    if (swipeOffset > SWIPE_THRESHOLD) {
+    if (swipeOffsetRef.current > SWIPE_THRESHOLD) {
       doOpen();
     } else {
       doClose();
@@ -445,6 +467,7 @@ const NotificationCard = ({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={doClose}
     >
       {/* Action tray — Telegram-style (mobile only) */}
       <div
@@ -1919,7 +1942,9 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const incomeUnread = incomeNotifications.filter(n => !n.is_read).length;
   const noPhotosUnread = withoutPhotos.filter(n => !n.is_read).length;
   const ruleRequestsUnread = ruleRequests.filter(n => !n.is_read).length;
-  const archiveGroups = visibleArchivedNotifications.reduce<Record<string, Notification[]>>((groups, notification) => {
+  // Archive totals and ZIPs must use every archived document, not only the
+  // first page of the “Расширение” tab.
+  const archiveGroups = archivedNotifications.reduce<Record<string, Notification[]>>((groups, notification) => {
     const type = notification.metadata?.archive_type === 'income' ? 'income' : 'expense';
     const year = Number(notification.metadata?.archive_year) || getNotificationArchiveYear(notification);
     const key = `${year}-${type}`;
