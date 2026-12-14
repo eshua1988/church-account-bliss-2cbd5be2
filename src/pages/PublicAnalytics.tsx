@@ -61,11 +61,11 @@ const tooltipStyle = { backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(va
 const PublicAnalytics = () => {
   const { token = '' } = useParams();
   const [transactionFilter, setTransactionFilter] = useState<TransactionFilter>('all');
-  const [analyticsSource, setAnalyticsSource] = useState<AnalyticsSource>('all');
+  const [analyticsSource, setAnalyticsSource] = useState<AnalyticsSource>('bank');
   const [customDateRange, setCustomDateRange] = useState<DateRange>({});
   const [currency, setCurrency] = useState('');
   const [data, setData] = useState<Response | null>(null);
-  const [visibleCharts, setVisibleCharts] = useState<ChartKey[]>(['dynamics', 'cumulative']);
+  const [visibleCharts, setVisibleCharts] = useState<ChartKey[]>([]);
   const [visibleTables, setVisibleTables] = useState<TableKey[]>([]);
 
   useEffect(() => {
@@ -104,8 +104,9 @@ const PublicAnalytics = () => {
   const totals = summary.currencyTotals.filter(row => isSelectedCurrency(row.currency));
   const departments = Object.values(summary.departmentTotals
     .filter(row => isSelectedCurrency(row.currency))
-    .reduce<Record<string, { name: string; income: number; expense: number }>>((result, row) => {
-      const entry = result[row.department_name] ||= { name: row.department_name, income: 0, expense: 0 };
+    .reduce<Record<string, { name: string; currency: string; income: number; expense: number }>>((result, row) => {
+      const key = `${row.currency}:${row.department_name}`;
+      const entry = result[key] ||= { name: row.department_name, currency: row.currency, income: 0, expense: 0 };
       entry.income += showIncome ? number(row.income) : 0;
       entry.expense += showExpense ? number(row.expense) : 0;
       return result;
@@ -114,8 +115,9 @@ const PublicAnalytics = () => {
     .sort((a, b) => b.income + b.expense - a.income - a.expense);
   const categories = Object.values((summary.categoryTotals || [])
     .filter(row => isSelectedCurrency(row.currency))
-    .reduce<Record<string, { name: string; income: number; expense: number; count: number }>>((result, row) => {
-      const entry = result[row.category_name] ||= { name: row.category_name, income: 0, expense: 0, count: 0 };
+    .reduce<Record<string, { name: string; currency: string; income: number; expense: number; count: number }>>((result, row) => {
+      const key = `${row.currency}:${row.category_name}`;
+      const entry = result[key] ||= { name: row.category_name, currency: row.currency, income: 0, expense: 0, count: 0 };
       entry.income += showIncome ? number(row.income) : 0;
       entry.expense += showExpense ? number(row.expense) : 0;
       entry.count += (showIncome ? number(row.income_count) : 0) + (showExpense ? number(row.expense_count) : 0);
@@ -123,9 +125,11 @@ const PublicAnalytics = () => {
     }, {}))
     .filter(row => row.income > 0 || row.expense > 0)
     .sort((a, b) => b.income + b.expense - a.income - a.expense);
-  let cumulative = 0;
-  const daily = Object.values((summary.dailyTotals || [])
-    .filter(row => isSelectedCurrency(row.currency))
+  const displayCurrencies = currency ? [currency] : currencies;
+  const dailyByCurrency = Object.fromEntries(displayCurrencies.map(currencyCode => {
+    let cumulative = 0;
+    const daily = Object.values((summary.dailyTotals || [])
+    .filter(row => row.currency === currencyCode)
     .reduce<Record<string, { rawDate: string; income: number; expense: number; incomeCount: number; expenseCount: number }>>((result, row) => {
       const entry = result[row.date] ||= { rawDate: row.date, income: 0, expense: 0, incomeCount: 0, expenseCount: 0 };
       entry.income += showIncome ? number(row.income) : 0;
@@ -145,11 +149,17 @@ const PublicAnalytics = () => {
       incomeCount: row.incomeCount,
       expenseCount: row.expenseCount,
     };
+    });
+    return [currencyCode, daily];
+  }));
+  const currencySummaries = displayCurrencies.map(currencyCode => {
+    const currencyTotals = totals.filter(row => row.currency === currencyCode);
+    const incomeAmount = showIncome ? currencyTotals.filter(row => row.type === 'income').reduce((sum, row) => sum + number(row.amount), 0) : 0;
+    const expenseAmount = showExpense ? currencyTotals.filter(row => row.type === 'expense').reduce((sum, row) => sum + number(row.amount), 0) : 0;
+    const incomeCount = showIncome ? currencyTotals.filter(row => row.type === 'income').reduce((sum, row) => sum + number(row.transaction_count), 0) : 0;
+    const expenseCount = showExpense ? currencyTotals.filter(row => row.type === 'expense').reduce((sum, row) => sum + number(row.transaction_count), 0) : 0;
+    return { currency: currencyCode, incomeAmount, expenseAmount, incomeCount, expenseCount };
   });
-  const incomeAmount = showIncome ? totals.filter(row => row.type === 'income').reduce((sum, row) => sum + number(row.amount), 0) : 0;
-  const expenseAmount = showExpense ? totals.filter(row => row.type === 'expense').reduce((sum, row) => sum + number(row.amount), 0) : 0;
-  const incomeCount = showIncome ? totals.filter(row => row.type === 'income').reduce((sum, row) => sum + number(row.transaction_count), 0) : 0;
-  const expenseCount = showExpense ? totals.filter(row => row.type === 'expense').reduce((sum, row) => sum + number(row.transaction_count), 0) : 0;
   const tableCurrencies = currency ? [currency] : currencies;
   const monthlyRows = Object.values((summary.dailyTotals || [])
     .filter(row => isSelectedCurrency(row.currency))
@@ -229,19 +239,19 @@ const PublicAnalytics = () => {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card><CardHeader><CardTitle className="flex gap-2 text-green-500"><TrendingUp />Доходы</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{money(incomeAmount)} {currency || 'Все валюты'}</p><p className="text-muted-foreground">Операций: {incomeCount}</p></CardContent></Card>
-          <Card><CardHeader><CardTitle className="flex gap-2 text-red-500"><TrendingDown />Расходы</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{money(expenseAmount)} {currency || 'Все валюты'}</p><p className="text-muted-foreground">Операций: {expenseCount}</p></CardContent></Card>
-          <Card><CardHeader><CardTitle>Баланс</CardTitle></CardHeader><CardContent><p className={`text-2xl font-bold ${incomeAmount - expenseAmount >= 0 ? 'text-green-500' : 'text-red-500'}`}>{money(incomeAmount - expenseAmount)} {currency || 'Все валюты'}</p><p className="text-muted-foreground">Доходы минус расходы</p></CardContent></Card>
-          <Card><CardHeader><CardTitle>Средняя операция</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{money((incomeAmount + expenseAmount) / Math.max(1, incomeCount + expenseCount))} {currency || 'Все валюты'}</p><p className="text-muted-foreground">За выбранный период</p></CardContent></Card>
+          <Card><CardHeader><CardTitle className="flex gap-2 text-green-500"><TrendingUp />Доходы</CardTitle></CardHeader><CardContent className="space-y-2">{currencySummaries.map(row => <div key={row.currency}><p className="text-2xl font-bold">{money(row.incomeAmount)} {row.currency}</p><p className="text-muted-foreground">Операций: {row.incomeCount}</p></div>)}</CardContent></Card>
+          <Card><CardHeader><CardTitle className="flex gap-2 text-red-500"><TrendingDown />Расходы</CardTitle></CardHeader><CardContent className="space-y-2">{currencySummaries.map(row => <div key={row.currency}><p className="text-2xl font-bold">{money(row.expenseAmount)} {row.currency}</p><p className="text-muted-foreground">Операций: {row.expenseCount}</p></div>)}</CardContent></Card>
+          <Card><CardHeader><CardTitle>Баланс</CardTitle></CardHeader><CardContent className="space-y-2">{currencySummaries.map(row => { const balance = row.incomeAmount - row.expenseAmount; return <div key={row.currency}><p className={`text-2xl font-bold ${balance >= 0 ? 'text-green-500' : 'text-red-500'}`}>{money(balance)} {row.currency}</p><p className="text-muted-foreground">Доходы минус расходы</p></div>; })}</CardContent></Card>
+          <Card><CardHeader><CardTitle>Средняя операция</CardTitle></CardHeader><CardContent className="space-y-2">{currencySummaries.map(row => <div key={row.currency}><p className="text-2xl font-bold">{money((row.incomeAmount + row.expenseAmount) / Math.max(1, row.incomeCount + row.expenseCount))} {row.currency}</p><p className="text-muted-foreground">За выбранный период</p></div>)}</CardContent></Card>
         </div>
 
         <div className="grid gap-5">
-          {visibleCharts.includes('dynamics') && <ChartCard title={chartLabels.dynamics} onClose={() => hideChart('dynamics')}><ResponsiveContainer><ComposedChart data={daily}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} />{showIncome && <Bar dataKey="income" name="Доходы" fill="#22c55e" />}{showExpense && <Bar dataKey="expense" name="Расходы" fill="#ef4444" />}<Line dataKey="balance" name="Баланс" stroke="#3b82f6" strokeWidth={2} /></ComposedChart></ResponsiveContainer></ChartCard>}
-          {visibleCharts.includes('cumulative') && <ChartCard title={chartLabels.cumulative} onClose={() => hideChart('cumulative')}><ResponsiveContainer><AreaChart data={daily}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Area dataKey="cumulative" name="Баланс" stroke="#3b82f6" fill="#3b82f680" /></AreaChart></ResponsiveContainer></ChartCard>}
-          {visibleCharts.includes('departments') && <ChartCard title={chartLabels.departments} onClose={() => hideChart('departments')}><ResponsiveContainer><BarChart data={departments.slice(0, 12)} layout="vertical" margin={{ left: 24, right: 40 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" tick={axisTick} /><YAxis dataKey="name" type="category" width={230} tick={axisTick} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /><Bar dataKey="income" name="Доходы" fill="#22c55e" /><Bar dataKey="expense" name="Расходы" fill="#ef4444" /></BarChart></ResponsiveContainer></ChartCard>}
-          {visibleCharts.includes('incomeCategories') && <ChartCard title={chartLabels.incomeCategories} onClose={() => hideChart('incomeCategories')}><ResponsiveContainer><PieChart><Pie data={categories.filter(row => row.income > 0).slice(0, 10)} dataKey="income" nameKey="name" outerRadius={120} label>{categories.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}</Pie><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /></PieChart></ResponsiveContainer></ChartCard>}
-          {visibleCharts.includes('expenseCategories') && <ChartCard title={chartLabels.expenseCategories} onClose={() => hideChart('expenseCategories')}><ResponsiveContainer><PieChart><Pie data={categories.filter(row => row.expense > 0).slice(0, 10)} dataKey="expense" nameKey="name" outerRadius={120} label>{categories.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}</Pie><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /></PieChart></ResponsiveContainer></ChartCard>}
-          {visibleCharts.includes('dailyNet') && <ChartCard title={chartLabels.dailyNet} onClose={() => hideChart('dailyNet')}><ResponsiveContainer><BarChart data={daily}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Bar dataKey="balance" name="Баланс">{daily.map((row, index) => <Cell key={index} fill={row.balance >= 0 ? '#22c55e' : '#ef4444'} />)}</Bar></BarChart></ResponsiveContainer></ChartCard>}
+          {visibleCharts.includes('dynamics') && displayCurrencies.map(currencyCode => <ChartCard key={`dynamics-${currencyCode}`} title={`${chartLabels.dynamics} — ${currencyCode}`} onClose={() => hideChart('dynamics')}><ResponsiveContainer><ComposedChart data={dailyByCurrency[currencyCode] || []}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} />{showIncome && <Bar dataKey="income" name="Доходы" fill="#22c55e" />}{showExpense && <Bar dataKey="expense" name="Расходы" fill="#ef4444" />}<Line dataKey="balance" name="Баланс" stroke="#3b82f6" strokeWidth={2} /></ComposedChart></ResponsiveContainer></ChartCard>)}
+          {visibleCharts.includes('cumulative') && displayCurrencies.map(currencyCode => <ChartCard key={`cumulative-${currencyCode}`} title={`${chartLabels.cumulative} — ${currencyCode}`} onClose={() => hideChart('cumulative')}><ResponsiveContainer><AreaChart data={dailyByCurrency[currencyCode] || []}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Area dataKey="cumulative" name="Баланс" stroke="#3b82f6" fill="#3b82f680" /></AreaChart></ResponsiveContainer></ChartCard>)}
+          {visibleCharts.includes('departments') && displayCurrencies.map(currencyCode => <ChartCard key={`departments-${currencyCode}`} title={`${chartLabels.departments} — ${currencyCode}`} onClose={() => hideChart('departments')}><ResponsiveContainer><BarChart data={departments.filter(row => row.currency === currencyCode).slice(0, 12)} layout="vertical" margin={{ left: 24, right: 40 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" tick={axisTick} /><YAxis dataKey="name" type="category" width={230} tick={axisTick} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /><Bar dataKey="income" name="Доходы" fill="#22c55e" /><Bar dataKey="expense" name="Расходы" fill="#ef4444" /></BarChart></ResponsiveContainer></ChartCard>)}
+          {visibleCharts.includes('incomeCategories') && displayCurrencies.map(currencyCode => { const chartData = categories.filter(row => row.currency === currencyCode && row.income > 0).slice(0, 10); return <ChartCard key={`income-categories-${currencyCode}`} title={`${chartLabels.incomeCategories} — ${currencyCode}`} onClose={() => hideChart('incomeCategories')}><ResponsiveContainer><PieChart><Pie data={chartData} dataKey="income" nameKey="name" outerRadius={120} label>{chartData.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}</Pie><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /></PieChart></ResponsiveContainer></ChartCard>; })}
+          {visibleCharts.includes('expenseCategories') && displayCurrencies.map(currencyCode => { const chartData = categories.filter(row => row.currency === currencyCode && row.expense > 0).slice(0, 10); return <ChartCard key={`expense-categories-${currencyCode}`} title={`${chartLabels.expenseCategories} — ${currencyCode}`} onClose={() => hideChart('expenseCategories')}><ResponsiveContainer><PieChart><Pie data={chartData} dataKey="expense" nameKey="name" outerRadius={120} label>{chartData.map((_, index) => <Cell key={index} fill={COLORS[index % COLORS.length]} />)}</Pie><Tooltip formatter={money} contentStyle={tooltipStyle} /><Legend wrapperStyle={{ fontSize: 14 }} /></PieChart></ResponsiveContainer></ChartCard>; })}
+          {visibleCharts.includes('dailyNet') && displayCurrencies.map(currencyCode => { const chartData = dailyByCurrency[currencyCode] || []; return <ChartCard key={`daily-net-${currencyCode}`} title={`${chartLabels.dailyNet} — ${currencyCode}`} onClose={() => hideChart('dailyNet')}><ResponsiveContainer><BarChart data={chartData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tick={axisTick} minTickGap={28} interval="preserveStartEnd" /><YAxis tick={axisTick} width={72} /><Tooltip formatter={money} contentStyle={tooltipStyle} /><Bar dataKey="balance" name="Баланс">{chartData.map((row, index) => <Cell key={index} fill={row.balance >= 0 ? '#22c55e' : '#ef4444'} />)}</Bar></BarChart></ResponsiveContainer></ChartCard>; })}
         </div>
         {visibleTables.includes('monthlySummary') && <TableCard title="Доходы, расходы и остаток по месяцам" onClose={() => hideTable('monthlySummary')}>
           <div className="overflow-x-auto rounded-md border">
@@ -259,7 +269,7 @@ const PublicAnalytics = () => {
         </TableCard>}
 
         <Card><CardHeader><CardTitle className="flex gap-2"><Building2 />Аналитика по отделам</CardTitle></CardHeader><CardContent className="space-y-2">
-          {departments.map(row => <div key={row.name} className="grid gap-2 rounded border p-3 sm:grid-cols-3"><strong>{row.name}</strong><span className="text-green-500">Доход: {money(row.income)} {currency}</span><span className="text-red-500">Расход: {money(row.expense)} {currency}</span></div>)}
+          {departments.map(row => <div key={`${row.currency}-${row.name}`} className="grid gap-2 rounded border p-3 sm:grid-cols-3"><strong>{row.name} <span className="text-muted-foreground">({row.currency})</span></strong><span className="text-green-500">Доход: {money(row.income)} {row.currency}</span><span className="text-red-500">Расход: {money(row.expense)} {row.currency}</span></div>)}
         </CardContent></Card>
       </div>
     </main>
