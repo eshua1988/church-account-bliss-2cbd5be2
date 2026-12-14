@@ -156,7 +156,7 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Выдано (имя и фамилия)',
     bankAccount: 'Счёт для перевода',
     bankAccountPlaceholder: 'Введите номер счёта или телефон...',
-    accountHolderName: 'Имя фамилия или Организация владельца счета',
+    accountHolderName: 'Имя Фамилия или Организация',
     accountHolderNamePlaceholder: 'Введите имя, фамилию или название организации...',
     paymentTitle: 'Назначение платежа ( Tytuł )',
     paymentTitlePlaceholder: 'Введите назначение платежа...',
