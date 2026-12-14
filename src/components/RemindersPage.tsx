@@ -1,5 +1,5 @@
 import { ChangeEvent, useEffect, useState } from 'react';
-import { Bell, CalendarDays, CircleStop, FileText, Loader2, Paperclip, Pencil, Plus, Settings, Trash2, X } from 'lucide-react';
+import { Bell, CalendarDays, CircleStop, FileText, Loader2, Paperclip, Pencil, Plus, Search, Settings, Trash2, X } from 'lucide-react';
 import fontkit from '@pdf-lib/fontkit';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -75,9 +75,18 @@ export const RemindersPage = () => {
   const [paymentEndDate, setPaymentEndDate] = useState(today());
   const [isArchivePdfReminder, setIsArchivePdfReminder] = useState(false);
   const [archivedPdfs, setArchivedPdfs] = useState<ArchivedPdf[]>([]);
+  const [archivedPdfSearch, setArchivedPdfSearch] = useState('');
   const [selectedArchivedPdfPath, setSelectedArchivedPdfPath] = useState('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentCurrency, setPaymentCurrency] = useState<'PLN' | 'EUR' | 'USD'>('PLN');
+  const filteredArchivedPdfs = archivedPdfs.filter(pdf => {
+    const query = archivedPdfSearch.trim().toLocaleLowerCase('ru-RU');
+    if (!query) return true;
+    return [pdf.label, pdf.name, pdf.departmentName, pdf.basis, pdf.issuedTo, pdf.currency]
+      .join(' ')
+      .toLocaleLowerCase('ru-RU')
+      .includes(query);
+  });
 
   const load = async () => {
     if (!user) return;
@@ -192,6 +201,7 @@ export const RemindersPage = () => {
     setEditing(null);
     setIsArchivePdfReminder(false);
     setArchivedPdfs([]);
+    setArchivedPdfSearch('');
     setSelectedArchivedPdfPath('');
     setPaymentAmount('');
     setPaymentCurrency('PLN');
@@ -486,6 +496,39 @@ export const RemindersPage = () => {
 
     <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) resetForm(); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{editing ? 'Редактировать напоминание' : isArchivePdfReminder ? 'Новое напоминание с PDF' : 'Новое напоминание'}</DialogTitle><DialogDescription>{isArchivePdfReminder ? 'Заполните данные напоминания и выберите PDF, который уже есть в архиве.' : 'Заполните карточку и добавьте или удалите фото и PDF. Время уведомлений задаётся в настройках.'}</DialogDescription></DialogHeader>
+        {isArchivePdfReminder && <div className="overflow-hidden rounded-md border bg-background">
+          <label htmlFor="reminder-archive-pdf-search" className="sr-only">Поиск PDF в архиве</label>
+          <div className="sticky top-0 z-10 border-b bg-background p-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id="reminder-archive-pdf-search"
+                value={archivedPdfSearch}
+                onChange={event => setArchivedPdfSearch(event.target.value)}
+                placeholder="Поиск по архивным PDF: дата, имя, сумма, валюта, отдел…"
+                className="pl-9"
+              />
+            </div>
+          </div>
+          <div className="max-h-52 overflow-y-auto" aria-label="Список PDF из архива">
+            {filteredArchivedPdfs.map(pdf => (
+              <button
+                key={pdf.path}
+                type="button"
+                onClick={() => {
+                  setSelectedArchivedPdfPath(pdf.path);
+                  setPaymentAmount(String(pdf.amount));
+                  setPaymentCurrency(pdf.currency === 'EUR' || pdf.currency === 'USD' ? pdf.currency : 'PLN');
+                }}
+                className={`block w-full border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-accent ${selectedArchivedPdfPath === pdf.path ? 'bg-accent font-medium' : ''}`}
+              >
+                {pdf.label}
+              </button>
+            ))}
+            {archivedPdfs.length > 0 && filteredArchivedPdfs.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">Ничего не найдено.</p>}
+            {archivedPdfs.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">В PDF-архиве пока нет документов с сохранённым файлом.</p>}
+          </div>
+        </div>}
         <div className="space-y-4"><div className="space-y-2"><label htmlFor="reminder-name" className="text-sm font-medium">Имя и фамилия</label><Input id="reminder-name" value={fullName} onChange={event => setFullName(event.target.value)} /></div><div className="space-y-2"><label htmlFor="reminder-contact" className="text-sm font-medium">Телефон или конто</label><Input id="reminder-contact" value={contact} onChange={event => setContact(event.target.value)} /></div><div className="space-y-2"><label htmlFor="reminder-text" className="text-sm font-medium">Текст напоминания</label><Textarea id="reminder-text" value={message} onChange={event => setMessage(event.target.value)} rows={5} /></div>{isArchivePdfReminder && <><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><label htmlFor="pdf-payment-start-date" className="text-sm font-medium">Когда</label><Input id="pdf-payment-start-date" type="date" value={pdfStartDate} onChange={event => setPdfStartDate(event.target.value)} /></div><div className="space-y-2"><label htmlFor="pdf-payment-repeat" className="text-sm font-medium">Как часто</label><select id="pdf-payment-repeat" value={pdfRepeat} onChange={event => setPdfRepeat(event.target.value as Repeat)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="once">Один раз</option><option value="weekly">Раз в неделю</option><option value="monthly">Раз в месяц</option><option value="yearly">Раз в год</option></select></div></div><p className="text-xs text-muted-foreground">Эта дата станет основной датой PDF и будет началом подсчёта выплат.</p><div className="space-y-2"><label htmlFor="reminder-archive-pdf" className="text-sm font-medium">PDF из архива</label><select id="reminder-archive-pdf" value={selectedArchivedPdfPath} onChange={event => { const path = event.target.value; setSelectedArchivedPdfPath(path); const pdf = archivedPdfs.find(item => item.path === path); if (pdf) { setPaymentAmount(String(pdf.amount)); setPaymentCurrency(pdf.currency === 'EUR' || pdf.currency === 'USD' ? pdf.currency : 'PLN'); } }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Выберите PDF</option>{archivedPdfs.map(pdf => <option key={pdf.path} value={pdf.path}>{pdf.label}</option>)}</select>{archivedPdfs.length === 0 && <p className="text-xs text-muted-foreground">В PDF-архиве пока нет документов с сохранённым файлом.</p>}</div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><label htmlFor="payment-amount" className="text-sm font-medium">Сумма ежемесячной выплаты</label><Input id="payment-amount" inputMode="decimal" placeholder="Например, 1000" value={paymentAmount} onChange={event => setPaymentAmount(event.target.value)} /></div><div className="space-y-2"><label htmlFor="payment-currency" className="text-sm font-medium">Валюта выплаты</label><select id="payment-currency" value={paymentCurrency} onChange={event => setPaymentCurrency(event.target.value as 'PLN' | 'EUR' | 'USD')} className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="PLN">Польский злотый (PLN)</option><option value="EUR">Евро (EUR)</option><option value="USD">Доллар США (USD)</option></select></div></div></>}<div className="space-y-2"><label htmlFor="reminder-files" className="text-sm font-medium">Добавить фото и PDF</label><Input id="reminder-files" type="file" accept="image/*,application/pdf" multiple onChange={chooseFiles} />{existingAttachments.length > 0 && <ul className="space-y-1 text-sm text-muted-foreground">{existingAttachments.map(item => <li className="flex items-center justify-between gap-2" key={item.path}><span className="truncate">{item.name}</span><Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeExistingAttachment(item)} aria-label={`Удалить ${item.name}`}><X className="h-4 w-4" /></Button></li>)}</ul>}{files.length > 0 && <ul className="space-y-1 text-sm text-muted-foreground">{files.map(file => <li className="flex items-center justify-between gap-2" key={`${file.name}-${file.lastModified}`}><span className="truncate">{file.name}</span><Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeNewFile(file)} aria-label={`Удалить ${file.name}`}><X className="h-4 w-4" /></Button></li>)}</ul>}</div></div>
         <DialogFooter><Button variant="outline" onClick={() => setOpen(false)}>Отмена</Button><Button onClick={() => void saveReminder()} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editing ? 'Сохранить' : 'Создать'}</Button></DialogFooter>
       </DialogContent>
