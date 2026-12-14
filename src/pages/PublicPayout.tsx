@@ -78,8 +78,10 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Wydano (imię i nazwisko)',
     bankAccount: 'Konto do przelewu',
     bankAccountPlaceholder: 'Wpisz numer konta lub telefonu...',
-    accountHolderName: 'Imię i nazwisko właściciela konta',
-    accountHolderNamePlaceholder: 'Wpisz imię i nazwisko właściciela konta...',
+    accountHolderName: 'Imię, nazwisko lub nazwa organizacji właściciela konta',
+    accountHolderNamePlaceholder: 'Wpisz imię, nazwisko lub nazwę organizacji...',
+    paymentTitle: 'Tytuł płatności (Tytuł)',
+    paymentTitlePlaceholder: 'Wpisz tytuł płatności...',
     cashPayment: 'Gotówką',
     department: 'Nazwa oddziału',
     selectCategory: 'Wybierz kategorię',
@@ -154,8 +156,10 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Выдано (имя и фамилия)',
     bankAccount: 'Счёт для перевода',
     bankAccountPlaceholder: 'Введите номер счёта или телефон...',
-    accountHolderName: 'Имя и фамилия владельца счета',
-    accountHolderNamePlaceholder: 'Введите имя и фамилию владельца счета...',
+    accountHolderName: 'Имя фамилия или Организация владельца счета',
+    accountHolderNamePlaceholder: 'Введите имя, фамилию или название организации...',
+    paymentTitle: 'Назначение платежа ( Tytuł )',
+    paymentTitlePlaceholder: 'Введите назначение платежа...',
     cashPayment: 'Наличными',
     department: 'Название отдела',
     selectCategory: 'Выберите категорию',
@@ -230,8 +234,10 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Issued to (full name)',
     bankAccount: 'Bank account',
     bankAccountPlaceholder: 'Enter account number or phone...',
-    accountHolderName: 'Account holder full name',
-    accountHolderNamePlaceholder: 'Enter the account holder full name...',
+    accountHolderName: 'Account holder name or organization',
+    accountHolderNamePlaceholder: 'Enter the holder name or organization...',
+    paymentTitle: 'Payment purpose (Tytuł)',
+    paymentTitlePlaceholder: 'Enter payment purpose...',
     cashPayment: 'Cash',
     department: 'Department name',
     selectCategory: 'Select category',
@@ -306,8 +312,10 @@ const translations: Record<Language, Record<string, string>> = {
     issuedTo: 'Видано (ім\'я та прізвище)',
     bankAccount: 'Рахунок для переказу',
     bankAccountPlaceholder: 'Введіть номер рахунку або телефон...',
-    accountHolderName: 'Ім\'я та прізвище власника рахунку',
-    accountHolderNamePlaceholder: 'Введіть ім\'я та прізвище власника рахунку...',
+    accountHolderName: 'Ім\'я, прізвище або організація власника рахунку',
+    accountHolderNamePlaceholder: 'Введіть ім\'я, прізвище або назву організації...',
+    paymentTitle: 'Призначення платежу (Tytuł)',
+    paymentTitlePlaceholder: 'Введіть призначення платежу...',
     cashPayment: 'Готівкою',
     department: 'Назва відділу',
     selectCategory: 'Виберіть категорію',
@@ -390,6 +398,7 @@ interface PayoutFormData {
   issuedTo: string;
   bankAccount: string;
   accountHolderName: string;
+  paymentTitle: string;
   departmentName: string;
   basis: string;
   amountInWords: string;
@@ -733,6 +742,7 @@ const PublicPayout = () => {
     issuedTo: '',
     bankAccount: '',
     accountHolderName: '',
+    paymentTitle: '',
     departmentName: '',
     basis: '',
     amountInWords: '',
@@ -748,6 +758,7 @@ const PublicPayout = () => {
       ...prev,
       bankAccount: isCash ? t.cashPayment : '',
       accountHolderName: isCash ? '' : prev.accountHolderName,
+      paymentTitle: isCash ? '' : prev.paymentTitle,
     }));
   };
 
@@ -851,6 +862,7 @@ const PublicPayout = () => {
             issuedTo: payout.issued_to || autoName || `${firstName} ${lastName}`,
             bankAccount: payout.bank_account || '',
             accountHolderName: '',
+            paymentTitle: '',
             departmentName: cat?.name || '',
             basis: cleanDesc,
             amountInWords: payout.amount_in_words || '',
@@ -1407,10 +1419,16 @@ const PublicPayout = () => {
       yPos += 4;
     }
     
-    // The account owner and transfer details are kept together. The recipient
-    // is printed below their signature rather than duplicated in this table.
-    const transferLines = [formData.accountHolderName.trim(), formData.bankAccount.trim()].filter(Boolean);
-    const transferHeight = transferLines.length > 1 ? rowHeight * 1.65 : rowHeight;
+    // Polish accounting documents keep the payment title, owner and account
+    // details together. Cash payments deliberately contain only one word.
+    const transferLines = isCashPayment
+      ? [t.cashPayment]
+      : [
+          `Tytuł: ${formData.paymentTitle.trim()}`,
+          formData.accountHolderName.trim(),
+          formData.bankAccount.trim(),
+        ];
+    const transferHeight = Math.max(rowHeight, transferLines.length * 6 + cellPadding * 2 + 2);
     drawCell(leftMargin, yPos, labelColWidth, transferHeight, 'Konto do przelewu', { fill: true });
     doc.setDrawColor(0);
     doc.setLineWidth(0.3);
@@ -1898,6 +1916,7 @@ const PublicPayout = () => {
           decisionNumber: formData.bankAccount,
           bankAccount: formData.bankAccount,
           accountHolderName: formData.accountHolderName,
+          paymentTitle: formData.paymentTitle,
           signatureBase64: signatureBase64 || undefined,
           imagesBase64: undefined,
           language: language,
@@ -1992,6 +2011,7 @@ const PublicPayout = () => {
       issuedTo: '',
       bankAccount: '',
       accountHolderName: '',
+      paymentTitle: '',
       departmentName: '',
       basis: '',
       amountInWords: '',
@@ -2175,6 +2195,7 @@ const PublicPayout = () => {
         issuedTo: payout.issued_to || `${submitterFirstName.trim()} ${submitterLastName.trim()}`,
         bankAccount: payout.bank_account || '',
         accountHolderName: '',
+        paymentTitle: '',
         departmentName: category?.name || '',
         basis: cleanDescription,
         amountInWords: payout.amount_in_words || '',
@@ -3107,14 +3128,24 @@ const PublicPayout = () => {
                       )}
                     </div>
                     {!isCashPayment && (
-                      <div className="space-y-2">
-                        <Label>{t.accountHolderName}</Label>
-                        <Input
-                          placeholder={t.accountHolderNamePlaceholder}
-                          value={formData.accountHolderName}
-                          onChange={(e) => handleInputChange('accountHolderName', e.target.value)}
-                        />
-                      </div>
+                      <>
+                        <div className="space-y-2">
+                          <Label>{t.paymentTitle}</Label>
+                          <Input
+                            placeholder={t.paymentTitlePlaceholder}
+                            value={formData.paymentTitle}
+                            onChange={(e) => handleInputChange('paymentTitle', e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>{t.accountHolderName}</Label>
+                          <Input
+                            placeholder={t.accountHolderNamePlaceholder}
+                            value={formData.accountHolderName}
+                            onChange={(e) => handleInputChange('accountHolderName', e.target.value)}
+                          />
+                        </div>
+                      </>
                     )}
                   </>
                 )}
@@ -3317,6 +3348,13 @@ const PublicPayout = () => {
                           <>
                             <span className="text-muted-foreground">{t.accountHolderName}:</span>
                             <span>{formData.accountHolderName}</span>
+                          </>
+                        )}
+
+                        {!isCashPayment && (
+                          <>
+                            <span className="text-muted-foreground">{t.paymentTitle}:</span>
+                            <span>{formData.paymentTitle}</span>
                           </>
                         )}
                         

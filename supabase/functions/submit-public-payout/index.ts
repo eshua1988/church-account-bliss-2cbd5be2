@@ -27,6 +27,7 @@ interface SubmitPayoutRequest {
   decisionNumber?: string;
   bankAccount?: string;
   accountHolderName?: string;
+  paymentTitle?: string;
   // Legacy storage-based paths (kept for backward compat)
   tempSigPath?: string;
   tempImgPaths?: string[];
@@ -234,6 +235,7 @@ async function generateAndUploadPdf(
     amountInWords?: string;
     decisionNumber?: string;
     accountHolderName?: string;
+    paymentTitle?: string;
     tempSigPath?: string;
     tempImgPaths?: string[];
     signatureBase64?: string;
@@ -353,8 +355,15 @@ async function generateAndUploadPdf(
       yPos += rowHeight;
     };
 
-    const transferLines = [data.accountHolderName || '', data.decisionNumber || ''].filter(Boolean);
-    const transferHeight = transferLines.length > 1 ? rowHeight * 1.65 : rowHeight;
+    const isCashPayment = ['Gotówką', 'Наличными', 'Готівкою', 'Cash'].includes(data.decisionNumber?.trim() || '');
+    const transferLines = isCashPayment
+      ? [data.decisionNumber!.trim()]
+      : [
+          `Tytuł: ${(data.paymentTitle || '').trim()}`,
+          (data.accountHolderName || '').trim(),
+          (data.decisionNumber || '').trim(),
+        ];
+    const transferHeight = Math.max(rowHeight, transferLines.length * 5.5 + cellPadding * 2 + 2);
     drawCell(leftMargin, yPos, labelColWidth, transferHeight, safeText(L.account), true, true);
     drawMultilineCell(leftMargin + labelColWidth, yPos, valueColWidth, transferHeight, transferLines.join('\n'));
     yPos += transferHeight;
@@ -710,7 +719,7 @@ Deno.serve(async (req) => {
             date: body.date, amount: body.amount, currency: body.currency,
             issuedTo: body.issuedTo, departmentName: body.departmentName,
             description: finalDescription || body.description, amountInWords: body.amountInWords,
-            decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
+            decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, paymentTitle: body.paymentTitle, tempSigPath: body.tempSigPath, tempImgPaths,
             signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
             organizationName,
           });
@@ -724,7 +733,7 @@ Deno.serve(async (req) => {
           date: body.date, amount: body.amount, currency: body.currency,
           issuedTo: body.issuedTo, departmentName: body.departmentName,
           description: finalDescription || body.description, amountInWords: body.amountInWords,
-          decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
+          decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, paymentTitle: body.paymentTitle, tempSigPath: body.tempSigPath, tempImgPaths,
           signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
           organizationName,
         });
@@ -734,7 +743,7 @@ Deno.serve(async (req) => {
         date: body.date, amount: body.amount, currency: body.currency,
         issuedTo: body.issuedTo, departmentName: body.departmentName,
         description: finalDescription || body.description, amountInWords: body.amountInWords,
-        decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, tempSigPath: body.tempSigPath, tempImgPaths,
+        decisionNumber: body.decisionNumber, accountHolderName: body.accountHolderName, paymentTitle: body.paymentTitle, tempSigPath: body.tempSigPath, tempImgPaths,
         signatureBase64: body.signatureBase64, imagesBase64: body.imagesBase64,
         organizationName,
       });
@@ -758,6 +767,7 @@ Deno.serve(async (req) => {
       images_skipped: body.imagesSkipped || false,
       bank_account: body.bankAccount || body.decisionNumber || null,
       account_holder_name: body.accountHolderName || null,
+      payment_title: body.paymentTitle || null,
       organization_name: organizationName,
     };
     if (pdfPath) notificationMetadata.pdf_path = pdfPath;
