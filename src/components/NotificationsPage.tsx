@@ -461,16 +461,11 @@ const NotificationCard = ({
 
   return (
     <>
-    {/* On phones notifications are read-only cards. Keeping the action tray
-        hidden prevents it from covering the notification text or being opened
-        accidentally during a normal page scroll. */}
     <div
       className="relative w-full min-w-0 max-w-full touch-pan-y overflow-hidden overscroll-contain rounded-xl bg-card"
     >
-      {/* The former mobile swipe tray is deliberately disabled. Actions stay
-          available on desktop and do not obstruct compact phone cards. */}
       <div
-        className="hidden absolute right-0 top-0 bottom-0 max-w-full rounded-r-xl overflow-hidden"
+        className="absolute right-0 top-0 bottom-0 flex max-w-full overflow-hidden rounded-r-xl sm:hidden"
         style={{ width: `${SWIPE_MAX}px` }}
       >
         {onEditDepositDetails && isDeposit && !isRuleRequest && (
@@ -590,9 +585,13 @@ const NotificationCard = ({
             : !notification.is_read ? 'border-primary/40 border-l-4 border-l-primary' : 'border-border'
         )}
         style={{
-          transform: 'translateX(0)',
-          transition: 'none',
+          transform: `translateX(-${swipeOffset}px)`,
+          transition: isDragging.current ? 'none' : 'transform 180ms ease-out',
         }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
       >
         {/* Top row: name + unread dot | amount+currency + delete */}
         <div className="flex items-start justify-between gap-2">
