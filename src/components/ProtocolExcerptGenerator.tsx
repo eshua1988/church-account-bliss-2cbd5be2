@@ -315,13 +315,21 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       };
       const writeWrapped = (value: string, x: number, top: number, maxWidth: number, size = 10) => {
         const result = wrap(value, maxWidth, size);
-        result.forEach((lineValue, index) => page.drawText(lineValue, { x, y: top - index * (size + 3), size, font }));
+        // A multi-line value must start at the top of its cell. Starting it
+        // from the vertical centre made long protocol text run through the
+        // bottom border and into the next row.
+        const firstLineY = top - padding - size;
+        result.forEach((lineValue, index) => page.drawText(lineValue, { x, y: firstLineY - index * (size + 3), size, font }));
         return result.length;
       };
       const cell = (x: number, top: number, cellWidth: number, cellHeight: number, value: string, shaded = false, size = 10) => {
         if (shaded) page.drawRectangle({ x, y: top - cellHeight, width: cellWidth, height: cellHeight, color: rgb(.94, .94, .94) });
         page.drawRectangle({ x, y: top - cellHeight, width: cellWidth, height: cellHeight, borderColor: rgb(0, 0, 0), borderWidth: .45 });
-        writeWrapped(value, x + padding, top - cellHeight / 2 + size / 2 - 1, cellWidth - padding * 2, size);
+        const lines = wrap(value, cellWidth - padding * 2, size);
+        const textTop = lines.length > 1
+          ? top
+          : top - cellHeight / 2 + size / 2 - 1 + padding + size;
+        writeWrapped(value, x + padding, textTop, cellWidth - padding * 2, size);
       };
       const tableRow = (top: number, label: string, value: string, cellHeight = rowHeight) => {
         cell(margin, top, labelWidth, cellHeight, label, true);
@@ -347,7 +355,9 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       tableRow(top, 'Nazwa działu', expenseDepartment);
       top -= rowHeight;
       const basisRows = Math.max(2, wrap(excerptContent, valueWidth - padding * 2).length);
-      const basisHeight = Math.max(58, basisRows * 14 + padding * 2);
+      // Grow the row for the whole protocol decision, leaving padding below
+      // the last line instead of letting it cross into "Kwota słownie".
+      const basisHeight = Math.max(72, basisRows * 13 + padding * 2 + 4);
       tableRow(top, 'Na podstawie', excerptContent, basisHeight);
       top -= basisHeight;
       const amountWords = payoutAmountInWords(amount, expenseCurrency);
@@ -364,8 +374,10 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
         const scale = Math.min((tableWidth - (divider - margin) - 20) / image.width, 48 / image.height);
         page.drawImage(image, { x: divider + 10, y: top - 58, width: image.width * scale, height: image.height * scale });
       }
-      top -= signatureHeight + 16;
-      const cashierHeight = 70;
+      // Keep a visible gap between the secretary/recipient block and the
+      // cashier block so their signatures can never touch.
+      top -= signatureHeight + 28;
+      const cashierHeight = 74;
       page.drawRectangle({ x: margin, y: top - cashierHeight, width: tableWidth, height: cashierHeight, borderColor: rgb(0, 0, 0), borderWidth: .45 });
       page.drawLine({ start: { x: divider, y: top }, end: { x: divider, y: top - cashierHeight }, thickness: .45, color: rgb(0, 0, 0) });
       page.drawText('Kasjer:', { x: margin + padding, y: top - 18, size: 10, font });
