@@ -2266,10 +2266,7 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
           )}
         </div>
       ) : (
-        <div
-          className="min-w-0 max-w-full max-h-[70dvh] space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain pr-2 touch-pan-y [scrollbar-gutter:stable]"
-          aria-label="Список уведомлений"
-        >
+        <div className="min-w-0 max-w-full space-y-3 overflow-x-hidden touch-pan-y" aria-label="Список уведомлений">
           {activeTab === 'extension' && selectedArchiveNotifications.length > 0 && (
             <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/5 p-3 shadow-lg">
               <span className="mr-1 text-sm font-medium">Выбрано PDF: {selectedArchiveNotifications.length}</span>
