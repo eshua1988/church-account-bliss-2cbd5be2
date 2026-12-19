@@ -156,7 +156,11 @@ Deno.serve(async (request) => {
       const department = String(order.department || '').trim();
       const basis = String(order.basis || '').trim();
       const date = String(order.protocol_date || '');
-      if (!pdf || pdf.length > 16_000_000 || !Number.isFinite(amount) || amount <= 0 || !department || !basis || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !['PLN', 'EUR', 'USD', 'UAH'].includes(currency)) {
+      const isCash = Boolean(order.is_cash);
+      const account = String(order.account || '').trim().slice(0, 300);
+      const paymentTitle = String(order.payment_title || '').trim().slice(0, 300);
+      const accountOwner = String(order.account_owner || '').trim().slice(0, 300);
+      if (!pdf || pdf.length > 16_000_000 || !Number.isFinite(amount) || amount <= 0 || !department || !basis || (!isCash && !account) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !['PLN', 'EUR', 'USD', 'UAH'].includes(currency)) {
         return json({ error: 'Invalid expense order' }, 400);
       }
 
@@ -178,7 +182,6 @@ Deno.serve(async (request) => {
       if (financeUploadError) throw financeUploadError;
 
       const secretaryName = String(order.secretary_name || '').slice(0, 200);
-      const account = String(order.account || '').trim().slice(0, 300);
       const { data: document, error: documentError } = await supabase.from('protocol_documents').insert({
         id,
         link_token: token,
@@ -206,7 +209,7 @@ Deno.serve(async (request) => {
       const { error: notificationError } = await supabase.from('notifications').insert({
         user_id: link.owner_user_id,
         title: 'Новый расходный ордер',
-        message: `Расходный ордер на ${amount.toFixed(2)} ${currency} — ${secretaryName || 'секретарь'}`,
+        message: `Расходный ордер на ${amount.toFixed(2)} ${currency} — ${accountOwner || secretaryName || 'секретарь'}`,
         type: 'payout',
         metadata: {
           amount,
@@ -215,6 +218,9 @@ Deno.serve(async (request) => {
           department_name: department,
           basis,
           account: account || null,
+          payment_title: paymentTitle || null,
+          account_owner: accountOwner || null,
+          is_cash: isCash,
           pdf_path: financePath,
           protocol_document_id: id,
           source_protocol_id: String(order.source_protocol_id || '') || null,

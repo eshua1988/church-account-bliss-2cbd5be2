@@ -214,10 +214,10 @@ export default function PublicProtocols() {
     const loadTrash = async () => { const data = await invoke('load-trash'); setTrash(data.documents || []); };
     const moveToTrash = async (item: Protocol) => { await invoke('move-to-trash', { id: item.id }); setProtocols(value => value.filter(protocol => protocol.id !== item.id)); await loadTrash(); };
     const restoreFromTrash = async (item: Protocol) => { const data = await invoke('restore-from-trash', { id: item.id }); setTrash(value => value.filter(protocol => protocol.id !== item.id)); setProtocols(value => [data.document, ...value]); };
-    const createExcerpt = async (source: Protocol, excerptContent: string, excerptValidity: string, pdfBase64: string, createExpenseOrder = false, expenseOrder?: { date: string; amount: number; currency: string; department: string; account: string; basis: string; pdfBase64: string; }) => {
+    const createExcerpt = async (source: Protocol, excerptContent: string, excerptValidity: string, pdfBase64: string, createExpenseOrder = false, expenseOrder?: { date: string; amount: number; currency: string; department: string; account: string; paymentTitle: string; accountOwner: string; isCash: boolean; basis: string; pdfBase64: string; }) => {
         {
             if (expenseOrder) {
-                const data = await invoke('create-expense-order', { order: { protocol_date: expenseOrder.date, amount: expenseOrder.amount, currency: expenseOrder.currency, department: expenseOrder.department, account: expenseOrder.account, basis: expenseOrder.basis, pdf_base64: expenseOrder.pdfBase64, secretary_name: settings.secretary_name, secretary_signature: settings.secretary_signature || null, source_protocol_id: source.id } });
+                const data = await invoke('create-expense-order', { order: { protocol_date: expenseOrder.date, amount: expenseOrder.amount, currency: expenseOrder.currency, department: expenseOrder.department, account: expenseOrder.account, payment_title: expenseOrder.paymentTitle, account_owner: expenseOrder.accountOwner, is_cash: expenseOrder.isCash, basis: expenseOrder.basis, pdf_base64: expenseOrder.pdfBase64, secretary_name: settings.secretary_name, secretary_signature: settings.secretary_signature || null, source_protocol_id: source.id } });
                 setProtocols(value => [data.document, ...value]);
                 setSection('notifications');
                 setTab('main');

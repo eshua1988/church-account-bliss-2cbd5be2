@@ -5,6 +5,7 @@ import { FileDown, MessageSquare, ReceiptText, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CurrencyConverter } from '@/components/CurrencyConverter';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import currencyConvertIcon from '@/assets/currency-convert-icon.png';
 import { ROBOTO_FONT_BASE64 } from '@/lib/robotoFont';
@@ -28,6 +29,9 @@ type ExpenseOrderDraft = {
   currency: string;
   department: string;
   account: string;
+  paymentTitle: string;
+  accountOwner: string;
+  isCash: boolean;
   basis: string;
   pdfBase64: string;
 };
@@ -152,6 +156,9 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
   const [expenseCurrency, setExpenseCurrency] = useState('PLN');
   const [expenseDepartment, setExpenseDepartment] = useState('');
   const [expenseAccount, setExpenseAccount] = useState('');
+  const [expensePaymentTitle, setExpensePaymentTitle] = useState('');
+  const [expenseAccountOwner, setExpenseAccountOwner] = useState('');
+  const [expenseCash, setExpenseCash] = useState(false);
   const [expenseDate, setExpenseDate] = useState(todayIso);
   const [excerptPdfBase64, setExcerptPdfBase64] = useState('');
   const candidates = editingExcerpt && !archived.some(item => item.id === editingExcerpt.id) ? [editingExcerpt, ...archived] : archived;
@@ -200,14 +207,15 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
     return current.filter(item => item !== line);
   });
 
-  const validityFor = (line: string) => validities[line] || 'До следующего решения';
+  const validityFor = (line: string) => validities[line] || '';
+  const hasCompleteValidities = selectedLines.length > 0 && selectedLines.every(line => Boolean(validityFor(line)));
   const excerptContent = selectedEntries.filter(item => selectedLines.includes(item.key)).map(({ protocol: sourceProtocol, line, key }) => {
     const comment = comments[key]?.trim();
     return [`Протокол от ${formatDate(sourceProtocol.protocol_date, sourceProtocol.protocol_time)}`, line, comment ? `Комментарий: ${comment}` : '', `Срок действия: ${validityFor(key)}`].filter(Boolean).join('\n');
   }).join('\n');
 
   const savePdf = async (createExpenseOrder = false) => {
-    if (!protocol || selectedLines.length === 0) return;
+    if (!protocol || selectedLines.length === 0 || !hasCompleteValidities) return;
     setCreatingPdf(true);
     try {
       const pdf = await PDFDocument.create();
@@ -276,6 +284,7 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       if (createExpenseOrder) {
         setExcerptPdfBase64(pdfBase64);
         setExpenseDate(todayIso());
+        setExpenseCash(false);
         setExpenseDraftOpen(true);
       } else {
         await onSave(protocol, excerptContent, distinctValidities.length === 1 ? distinctValidities[0] : 'Несколько сроков', pdfBase64);
@@ -286,7 +295,7 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
   };
 
   const saveExpenseOrder = async () => {
-    if (!protocol || !excerptPdfBase64 || !expenseDepartment || !(Number(expenseAmount) > 0)) return;
+    if (!protocol || !excerptPdfBase64 || !expenseDepartment || !(Number(expenseAmount) > 0) || (!expenseCash && !expenseAccount.trim())) return;
     setSavingExpenseOrder(true);
     try {
       const pdf = await PDFDocument.create();
@@ -302,8 +311,9 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       const rowHeight = 28;
       const padding = 8;
       const amount = Number(expenseAmount);
-      const wrap = (value: string, maxWidth: number, size = 10) => {
-        const words = value.trim().split(/\s+/).filter(Boolean);
+      const wrap = (value: string, maxWidth: number, size = 10) => value.split(/\r?\n/).flatMap(paragraph => {
+        const words = paragraph.trim().split(/\s+/).filter(Boolean);
+        if (!words.length) return [''];
         const result: string[] = [];
         let line = '';
         words.forEach(word => {
@@ -312,7 +322,7 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
         });
         if (line) result.push(line);
         return result;
-      };
+      });
       const writeWrapped = (value: string, x: number, top: number, maxWidth: number, size = 10) => {
         const result = wrap(value, maxWidth, size);
         // A multi-line value must start at the top of its cell. Starting it
@@ -350,8 +360,17 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       top -= rowHeight + 18;
       tableRow(top, 'Wydano (imię i nazwisko)', secretaryName || '____________________');
       top -= rowHeight;
-      tableRow(top, 'Konto do przelewu', expenseAccount.trim() || '—');
-      top -= rowHeight;
+      const transferDetails = expenseCash
+        ? 'Наличными'
+        : [
+          expensePaymentTitle.trim() ? `Tytuł: ${expensePaymentTitle.trim()}` : '',
+          expenseAccountOwner.trim(),
+          expenseAccount.trim(),
+        ].filter(Boolean).join('\n');
+      const transferRows = Math.max(1, wrap(transferDetails, valueWidth - padding * 2).length);
+      const transferHeight = Math.max(rowHeight, transferRows * 13 + padding * 2 + 4);
+      tableRow(top, 'Konto do przelewu', transferDetails, transferHeight);
+      top -= transferHeight;
       tableRow(top, 'Nazwa działu', expenseDepartment);
       top -= rowHeight;
       const basisRows = Math.max(2, wrap(excerptContent, valueWidth - padding * 2).length);
@@ -392,6 +411,9 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
         currency: expenseCurrency,
         department: expenseDepartment,
         account: expenseAccount.trim(),
+        paymentTitle: expensePaymentTitle.trim(),
+        accountOwner: expenseAccountOwner.trim(),
+        isCash: expenseCash,
         basis: excerptContent,
         pdfBase64,
       });
@@ -416,20 +438,20 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
           const editorOpen = commentEditorLine === key;
           return <div key={key} className="rounded-md p-2 hover:bg-muted/50">
             <div className="flex items-start gap-3"><input type="checkbox" checked={selected} onChange={() => toggleLine(key)} className="mt-1 h-4 w-4"/><span className="flex-1 text-sm">{line}</span>{selected && <Button type="button" variant={editorOpen || comments[key] ? 'secondary' : 'outline'} size="sm" className="shrink-0" onClick={() => setCommentEditorLine(current => current === key ? null : key)}><MessageSquare className="mr-1 h-4 w-4"/>Комментарий</Button>}</div>
-            {selected && <label className="ml-7 mt-3 block max-w-sm space-y-1 text-xs font-medium text-muted-foreground">Срок действия этого пункта<select value={validityFor(key)} onChange={event => setValidities(current => ({ ...current, [key]: event.target.value }))} className="flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"><option>До следующего решения</option><option>Одноразовая</option></select></label>}
+            {selected && <label className="ml-7 mt-3 block max-w-sm space-y-1 text-xs font-medium text-muted-foreground">Срок действия этого пункта *<select value={validityFor(key)} onChange={event => setValidities(current => ({ ...current, [key]: event.target.value }))} required className="flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"><option value="" disabled>Выбрать</option><option>До следующего решения</option><option>Одноразовая</option></select></label>}
             {selected && editorOpen && <div className="ml-7 mt-3 space-y-2"><label className="text-xs font-medium text-muted-foreground">Комментарий будет размещён под этим пунктом в выписке PDF</label><textarea value={comments[key] || ''} onChange={event => setComments(current => ({ ...current, [key]: event.target.value }))} rows={3} placeholder="Введите комментарий" className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"/></div>}
           </div>;
         }) : <p className="text-sm text-muted-foreground">В этом протоколе не найдены нумерованные пункты.</p>}
       </div>;
     })}
     <div className="flex flex-wrap gap-2">
-      <Button type="button" disabled={!protocol || selectedLines.length === 0 || creatingPdf} onClick={() => void savePdf()}>{creatingPdf ? 'Создание PDF…' : <><FileDown className="mr-2 h-4 w-4"/>Сохранить PDF</>}</Button>
-      <Button type="button" variant="outline" disabled={!protocol || selectedLines.length === 0 || creatingPdf} onClick={() => void savePdf(true)}><ReceiptText className="mr-2 h-4 w-4"/>Добавить в расходный ордер</Button>
+      <Button type="button" disabled={!protocol || !hasCompleteValidities || creatingPdf} onClick={() => void savePdf()}>{creatingPdf ? 'Создание PDF…' : <><FileDown className="mr-2 h-4 w-4"/>Сохранить PDF</>}</Button>
+      <Button type="button" variant="outline" disabled={!protocol || !hasCompleteValidities || creatingPdf} onClick={() => void savePdf(true)}><ReceiptText className="mr-2 h-4 w-4"/>Добавить в расходный ордер</Button>
     </div>
     {expenseDraftOpen && protocol && <div className="relative space-y-5 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-6">
       <Button type="button" variant="ghost" size="icon" className="absolute right-3 top-3" title="Закрыть добавление расходного ордера" aria-label="Закрыть добавление расходного ордера" onClick={() => { setExpenseDraftOpen(false); setExcerptPdfBase64(''); }}><X className="h-5 w-5"/></Button>
       <div className="pr-10"><h2 className="text-xl font-bold">Дополнительные данные расходного ордера</h2><p className="mt-1 text-sm text-muted-foreground">Данные остаются в разделе протоколов и переносятся в бланк расходного ордера. Выписка будет вложена второй страницей PDF.</p></div>
-      <div className="grid gap-4 sm:grid-cols-3"><label className="space-y-2 text-sm font-medium">Дата<Input type="date" value={expenseDate} readOnly/></label><label className="space-y-2 text-sm font-medium">Сумма *<Input type="number" min="0" step="0.01" value={expenseAmount} onChange={event => setExpenseAmount(event.target.value)} placeholder="0,00"/></label><label className="space-y-2 text-sm font-medium">Валюта<select value={expenseCurrency} onChange={event => setExpenseCurrency(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option>PLN</option><option>EUR</option><option>USD</option><option>UAH</option></select></label><label className="space-y-2 text-sm font-medium sm:col-span-3">Счёт для перевода<Input value={expenseAccount} onChange={event => setExpenseAccount(event.target.value)} placeholder="Если нужен"/></label></div>
+      <div className="grid gap-4 sm:grid-cols-3"><label className="space-y-2 text-sm font-medium">Дата<Input type="date" value={expenseDate} readOnly/></label><label className="space-y-2 text-sm font-medium">Сумма *<Input type="number" min="0" step="0.01" value={expenseAmount} onChange={event => setExpenseAmount(event.target.value)} placeholder="0,00"/></label><label className="space-y-2 text-sm font-medium">Валюта<select value={expenseCurrency} onChange={event => setExpenseCurrency(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option>PLN</option><option>EUR</option><option>USD</option><option>UAH</option></select></label><div className="flex items-center justify-between sm:col-span-3"><span className="text-sm font-medium">Наличными</span><Switch checked={expenseCash} onCheckedChange={setExpenseCash}/></div><label className="space-y-2 text-sm font-medium sm:col-span-3">Счёт для перевода{expenseCash ? '' : ' *'}<Input value={expenseAccount} onChange={event => setExpenseAccount(event.target.value)} placeholder="Введите номер счёта или телефон" disabled={expenseCash} required={!expenseCash}/></label><label className="space-y-2 text-sm font-medium sm:col-span-3">Назначение платежа ( Tytuł )<Input value={expensePaymentTitle} onChange={event => setExpensePaymentTitle(event.target.value)} placeholder="Введите назначение платежа" disabled={expenseCash}/></label><label className="space-y-2 text-sm font-medium sm:col-span-3">Имя Фамилия или Организация<Input value={expenseAccountOwner} onChange={event => setExpenseAccountOwner(event.target.value)} placeholder="Введите имя, фамилию или название организации" disabled={expenseCash}/></label></div>
       <Button type="button" variant="outline" className="w-fit" onClick={() => setExpenseConverterOpen(true)} title="Конвертировать валюту"><img src={currencyConvertIcon} alt="" className="mr-2 h-5 w-5"/>Конвертировать валюту</Button>
       <CurrencyConverter
         isOpen={expenseConverterOpen}
@@ -444,7 +466,7 @@ export function ProtocolExcerptGenerator({ protocols, churchName, secretaryName,
       />
       <div className="space-y-3 rounded-lg border bg-card p-4"><p className="font-medium">Дополнительные сведения</p><label className="block space-y-2 text-sm font-medium">Отдел *<select value={expenseDepartment} onChange={event => setExpenseDepartment(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="" disabled>Выберите отдел</option>{expenseDepartments.map(department => <option key={department} value={department}>{department}</option>)}</select></label></div>
       <p className="text-xs text-muted-foreground">В итоговом PDF первая страница — расходный ордер, вторая — выписка из протокола. Подпись секретаря и выписка прикладываются автоматически.</p>
-      <Button type="button" disabled={savingExpenseOrder || !expenseDepartment || !(Number(expenseAmount) > 0)} onClick={() => void saveExpenseOrder()}>{savingExpenseOrder ? 'Сохранение…' : <><FileDown className="mr-2 h-4 w-4"/>Сохранить расходный ордер</>}</Button>
+      <Button type="button" disabled={savingExpenseOrder || !expenseDepartment || !(Number(expenseAmount) > 0) || (!expenseCash && !expenseAccount.trim())} onClick={() => void saveExpenseOrder()}>{savingExpenseOrder ? 'Сохранение…' : <><FileDown className="mr-2 h-4 w-4"/>Сохранить расходный ордер</>}</Button>
     </div>}
   </section>;
 }
