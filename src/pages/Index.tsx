@@ -993,8 +993,6 @@ const Index = () => {
                     <DeferredSection><GoogleSheetsSync
                       transactions={transactions} 
                       getAllTransactions={getAllTransactions}
-                      getCategoryName={getCategoryName} 
-                      onDeleteTransaction={deleteTransaction}
                       expenseCategories={expenseCategories}
                     /></DeferredSection>
                   </div>

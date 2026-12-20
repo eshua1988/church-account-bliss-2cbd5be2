@@ -1,11 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { RefreshCw, Cloud, CloudOff, Settings, Save, ExternalLink, Table2, FileDown, Plus, Trash2 } from 'lucide-react';
+import { RefreshCw, Settings, Save, ExternalLink, Table2, FileDown, Plus, Trash2 } from 'lucide-react';
 import { Transaction } from '@/types/transaction';
-import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -21,8 +20,6 @@ const DEFAULT_SHEET_RANGE = "A:Z";
 
 interface GoogleSheetsSyncProps {
   transactions: Transaction[];
-  getCategoryName: (id: string) => string;
-  onDeleteTransaction?: (id: string) => Promise<void>;
   expenseCategories?: { id: string; name: string; type: string; sortOrder?: number }[];
   getAllTransactions?: () => Promise<Transaction[]>;
 }
@@ -35,26 +32,6 @@ export type SheetExport = {
   period_mode?: 'day' | 'week' | 'month' | 'year';
   period_from?: string | null;
   period_to?: string | null;
-};
-
-const AUTO_SYNC_KEY = 'google_sheets_auto_sync';
-const AUTO_SYNC_RECONCILE_INTERVAL = 60_000;
-const AUTO_DELETE_CHECK_KEY = 'google_sheets_auto_delete_check';
-const DELETE_CHECK_INTERVAL = 60000; // 1 minute
-
-const normalizeCategoryName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
-
-const uniqueExpenseCategories = (categories: GoogleSheetsSyncProps['expenseCategories']) => {
-  const seen = new Set<string>();
-  return categories
-    .filter(cat => cat.type === 'expense')
-    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-    .filter(cat => {
-      const key = normalizeCategoryName(cat.name);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
 };
 
 const periodBounds = (mode: SheetExport['period_mode'], from?: string | null, to?: string | null) => {
@@ -447,23 +424,11 @@ export const syncAllConfiguredGoogleSheetExports = async (
   return { configured: exports.length, completed: exports.length - errors.length, failed: errors.length, errors, items };
 };
 
-export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategoryName, onDeleteTransaction, expenseCategories = [] }: GoogleSheetsSyncProps) => {
+export const GoogleSheetsSync = ({ transactions, getAllTransactions, expenseCategories = [] }: GoogleSheetsSyncProps) => {
   const { toast } = useToast();
   const { user } = useAuth();
   const [exportingIds, setExportingIds] = useState<Set<string>>(() => new Set());
-  const [isImporting, setIsImporting] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
-  const [autoSync, setAutoSync] = useState(() => {
-    const saved = localStorage.getItem(AUTO_SYNC_KEY);
-    return saved === 'true';
-  });
-  const [autoDeleteCheck, setAutoDeleteCheck] = useState(() => {
-    const saved = localStorage.getItem(AUTO_DELETE_CHECK_KEY);
-    return saved === 'true';
-  });
-  const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
-  const [lastDeleteCheckTime, setLastDeleteCheckTime] = useState<Date | null>(null);
-  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
   
   // User-specific settings
   const [spreadsheetId, setSpreadsheetId] = useState('');
@@ -484,10 +449,6 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
   const [periodTo, setPeriodTo] = useState('');
   const [isLoadingSettings, setIsLoadingSettings] = useState(true);
   
-  const prevTransactionsRef = useRef<string>('');
-  const isFirstRender = useRef(true);
-  const deleteCheckIntervalRef = useRef<NodeJS.Timeout | null>(null);
-
   // Load user settings from profiles table
   useEffect(() => {
     const loadUserSettings = async () => {
@@ -593,328 +554,8 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
     }
   };
 
-  const syncToSheets = useCallback(async (txs: Transaction[], target?: SheetExport) => {
-    if (!(target?.spreadsheet_id || spreadsheetId)) {
-      toast({
-        title: 'Настройте таблицу',
-        description: 'Пожалуйста, укажите ID вашей Google таблицы в настройках',
-        variant: 'destructive',
-      });
-      return false;
-    }
-
-    // Check if user is authenticated
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      toast({
-        title: 'Ошибка авторизации',
-        description: 'Пожалуйста, войдите в систему',
-        variant: 'destructive',
-      });
-      return false;
-    }
-
-    setSyncStatus('syncing');
-    try {
-      const exportTransactions = (getAllTransactions ? await getAllTransactions() : txs)
-        .filter(tx => isInExportPeriod(tx.date, target));
-      // Compact format: Date | Income | [expense categories sorted by sortOrder]
-      const sortedExpense = uniqueExpenseCategories(expenseCategories);
-
-      const headers = ['Date', 'Income', ...sortedExpense.map(c => c.name), 'Прочее'];
-      const fallbackCol = headers.length - 1;
-
-      // Group by date, sort dates descending
-      const dateMap = new Map<string, Transaction[]>();
-      for (const tx of exportTransactions) {
-        const dateKey = new Date(tx.date).toLocaleDateString('pl-PL');
-        if (!dateMap.has(dateKey)) dateMap.set(dateKey, []);
-        dateMap.get(dateKey)!.push(tx);
-      }
-      const sortedDates = Array.from(dateMap.keys()).sort((a, b) => {
-        const parse = (s: string) => { const [d, m, y] = s.split('.'); return new Date(+y, +m - 1, +d).getTime(); };
-        return parse(b) - parse(a);
-      });
-
-      const rows: string[][] = [];
-      const notes: { row: number; col: number; note: string }[] = [];
-
-      sortedDates.forEach(dateKey => {
-        const dayTxs = [...dateMap.get(dateKey)!]
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-        // Keep one amount per cell. Operations of the same day share a row
-        // only when they use different columns; a collision gets a new row
-        // with the date repeated.
-        const dayRows: string[][] = [];
-
-        dayTxs.forEach((tx) => {
-          let col: number;
-          if (tx.type === 'income') {
-            col = 1;
-          } else {
-            let idx = sortedExpense.findIndex(c => c.id === tx.category);
-            if (idx === -1 && tx.departmentName) {
-              idx = sortedExpense.findIndex(c => c.name === tx.departmentName);
-            }
-            col = idx !== -1 ? 2 + idx : fallbackCol;
-          }
-
-          if (col !== -1) {
-            let row = dayRows.find(candidate => !candidate[col]);
-            if (!row) {
-              row = new Array(headers.length).fill('');
-              row[0] = dateKey;
-              dayRows.push(row);
-            }
-            const rowIndex = rows.length + dayRows.indexOf(row);
-            const amountWithCurrency = `${tx.amount} ${tx.currency}`;
-            row[col] = amountWithCurrency;
-            const noteParts: string[] = [];
-            if (tx.issuedTo) noteParts.push(`Кому: ${tx.issuedTo}`);
-            if (tx.departmentName) noteParts.push(`Отдел: ${tx.departmentName}`);
-            if (tx.description) noteParts.push(`Описание: ${tx.description}`);
-            if (tx.comment && tx.comment !== tx.description) noteParts.push(`Комментарий: ${tx.comment}`);
-            if (tx.bankTitle) noteParts.push(`Tytuł: ${tx.bankTitle}`);
-            if (tx.bankSender) noteParts.push(`Nadawca: ${tx.bankSender}`);
-            if (tx.bankRecipient) noteParts.push(`Odbiorca: ${tx.bankRecipient}`);
-            if (noteParts.length > 0) notes.push({ row: rowIndex + 1, col, note: noteParts.join('\n') });
-          }
-        });
-        rows.push(...dayRows);
-      });
-
-      const values = [headers, ...rows];
-
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sheets-export`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({
-          accessToken: session.access_token,
-          action: 'write',
-          exportId: target?.id,
-          values,
-        }),
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload?.error || `Ошибка экспорта (${response.status})`);
-      }
-
-      setLastSyncTime(new Date());
-      setSyncStatus('success');
-      
-      return true;
-    } catch (error) {
-      console.error('Sync error:', error);
-      setSyncStatus('error');
-      toast({
-        title: 'Ошибка синхронизации',
-        description: error instanceof Error ? error.message : 'Проверьте настройки таблицы',
-        variant: 'destructive',
-      });
-      return false;
-    }
-  }, [getAllTransactions, getCategoryName, toast, spreadsheetId, sheetRange]);
-
-  // Auto-sync when transactions change
-  useEffect(() => {
-    if (!autoSync || !spreadsheetId) return;
-    
-    const currentTransactionsStr = JSON.stringify(
-      transactions.map(t => ({ id: t.id, amount: t.amount, type: t.type, category: t.category, date: t.date, description: t.description }))
-    );
-    
-    // Skip first render
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      prevTransactionsRef.current = currentTransactionsStr;
-      return;
-    }
-    
-    // Check if transactions changed
-    if (currentTransactionsStr !== prevTransactionsRef.current) {
-      prevTransactionsRef.current = currentTransactionsStr;
-      
-      // Debounce sync to avoid too many requests
-      const timeoutId = setTimeout(() => {
-        syncToSheets(transactions).then(success => {
-          if (success) {
-            toast({
-              title: 'Автосинхронизация',
-              description: 'Данные синхронизированы с Google Sheets',
-            });
-          }
-        });
-      }, 1000);
-      
-      return () => clearTimeout(timeoutId);
-    }
-  }, [transactions, autoSync, syncToSheets, toast, spreadsheetId]);
-
-  // Google Sheets does not notify the browser when somebody clears a cell.
-  // Reconcile configured exports while auto-sync is enabled so a manually
-  // cleared purple conflict cell is restored from the application on the next
-  // check, without requiring a click on the refresh button.
-  useEffect(() => {
-    if (!autoSync || !user || exports.length === 0) return;
-    let isReconciling = false;
-    const reconcile = async () => {
-      if (isReconciling) return;
-      isReconciling = true;
-      try {
-        await syncAllConfiguredGoogleSheetExports(transactions, expenseCategories, getAllTransactions);
-      } catch (error) {
-        console.error('Automatic Google Sheets reconciliation failed:', error);
-      } finally {
-        isReconciling = false;
-      }
-    };
-    const intervalId = setInterval(reconcile, AUTO_SYNC_RECONCILE_INTERVAL);
-    return () => clearInterval(intervalId);
-  }, [autoSync, user, exports, transactions, expenseCategories, getAllTransactions]);
-
-  const handleAutoSyncChange = (enabled: boolean) => {
-    if (!spreadsheetId && enabled) {
-      toast({
-        title: 'Настройте таблицу',
-        description: 'Сначала укажите ID вашей Google таблицы в настройках',
-        variant: 'destructive',
-      });
-      return;
-    }
-    
-    setAutoSync(enabled);
-    localStorage.setItem(AUTO_SYNC_KEY, String(enabled));
-    
-    if (enabled) {
-      // Sync immediately when enabled
-      syncToSheets(transactions).then(success => {
-        if (success) {
-          toast({
-            title: 'Автосинхронизация включена',
-            description: 'Данные будут автоматически синхронизироваться',
-          });
-        }
-      });
-    } else {
-      toast({
-        title: 'Автосинхронизация отключена',
-      });
-    }
-  };
-
-  // Silent check for deletions (no toast on success if no deletions)
-  const checkForDeletions = useCallback(async (silent: boolean = true) => {
-    if (!spreadsheetId || !onDeleteTransaction) return;
-    
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    
-    try {
-      const { data, error } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          action: 'read',
-          spreadsheetId: spreadsheetId,
-          range: sheetRange,
-        },
-      });
-
-      if (error) throw error;
-
-      const rows = data?.values || [];
-      if (rows.length > 1) {
-        let deletedCount = 0;
-        
-        for (let i = 1; i < rows.length; i++) {
-          const row = rows[i];
-          const transactionId = row[0];
-          const deleteMarker = row[8]?.toString().trim().toLowerCase();
-          
-          if (deleteMarker && deleteMarker !== '' && transactionId) {
-            try {
-              await onDeleteTransaction(transactionId);
-              deletedCount++;
-            } catch (err) {
-              console.error(`Failed to delete transaction ${transactionId}:`, err);
-            }
-          }
-        }
-        
-        if (deletedCount > 0) {
-          toast({
-            title: 'Автоудаление',
-            description: `Удалено ${deletedCount} транзакций из Google Sheets`,
-          });
-          
-          // Re-export to update the sheet
-          setTimeout(() => {
-            syncToSheets(transactions.filter(t => 
-              !rows.some((row: string[]) => row[0] === t.id && row[8]?.toString().trim())
-            ));
-          }, 500);
-        }
-        
-        setLastDeleteCheckTime(new Date());
-      }
-    } catch (error) {
-      if (!silent) {
-        console.error('Delete check error:', error);
-      }
-    }
-  }, [spreadsheetId, sheetRange, onDeleteTransaction, syncToSheets, transactions, toast]);
-
-  // Auto delete check interval
-  useEffect(() => {
-    if (autoDeleteCheck && spreadsheetId && onDeleteTransaction) {
-      // Initial check
-      checkForDeletions(true);
-      
-      // Set up interval
-      deleteCheckIntervalRef.current = setInterval(() => {
-        checkForDeletions(true);
-      }, DELETE_CHECK_INTERVAL);
-      
-      return () => {
-        if (deleteCheckIntervalRef.current) {
-          clearInterval(deleteCheckIntervalRef.current);
-        }
-      };
-    } else {
-      if (deleteCheckIntervalRef.current) {
-        clearInterval(deleteCheckIntervalRef.current);
-      }
-    }
-  }, [autoDeleteCheck, spreadsheetId, onDeleteTransaction, checkForDeletions]);
-
-  const handleAutoDeleteCheckChange = (enabled: boolean) => {
-    if (!spreadsheetId && enabled) {
-      toast({
-        title: 'Настройте таблицу',
-        description: 'Сначала укажите ID вашей Google таблицы в настройках',
-        variant: 'destructive',
-      });
-      return;
-    }
-    
-    setAutoDeleteCheck(enabled);
-    localStorage.setItem(AUTO_DELETE_CHECK_KEY, String(enabled));
-    
-    if (enabled) {
-      checkForDeletions(false);
-      toast({
-        title: 'Автопроверка удалений включена',
-        description: 'Проверка каждую минуту',
-      });
-    } else {
-      toast({
-        title: 'Автопроверка удалений отключена',
-      });
-    }
-  };
-
   const handleExport = async (target?: SheetExport) => {
-    if (!(target?.spreadsheet_id || spreadsheetId)) {
+    if (!target?.id) {
       openExportSettings('transactions');
       return false;
     }
@@ -922,18 +563,15 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
     const exportId = target?.id || 'legacy-transactions';
     setExportingIds(current => new Set(current).add(exportId));
     try {
-      if (target?.id) {
-        const result = await syncAllConfiguredGoogleSheetExports(
-          transactions,
-          expenseCategories,
-          getAllTransactions,
-          undefined,
-          [target.id],
-        );
-        if (result.failed > 0) throw new Error(result.errors.join('; '));
-        return result.completed === 1;
-      }
-      return await syncToSheets(transactions, target);
+      const result = await syncAllConfiguredGoogleSheetExports(
+        transactions,
+        expenseCategories,
+        getAllTransactions,
+        undefined,
+        [target.id],
+      );
+      if (result.failed > 0) throw new Error(result.errors.join('; '));
+      return result.completed === 1;
     } finally {
       setExportingIds(current => {
         const next = new Set(current);
@@ -944,7 +582,7 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
   };
 
   const handleSync = async (target?: SheetExport) => {
-    if (!(target?.spreadsheet_id || spreadsheetId)) {
+    if (!target?.id) {
       openExportSettings('transactions');
       return;
     }
@@ -962,88 +600,6 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
         title: 'Синхронизация завершена',
         description: 'Синхронизированы все имеющиеся транзакции',
       });
-    }
-  };
-
-  const handleImport = async () => {
-    if (!spreadsheetId) {
-      openExportSettings('transactions');
-      return;
-    }
-    
-    // Check if user is authenticated
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      toast({
-        title: 'Ошибка авторизации',
-        description: 'Пожалуйста, войдите в систему',
-        variant: 'destructive',
-      });
-      return;
-    }
-    
-    setIsImporting(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('google-sheets', {
-        body: {
-          action: 'read',
-          spreadsheetId: spreadsheetId,
-          range: sheetRange,
-        },
-      });
-
-      if (error) throw error;
-
-      // Check for rows marked for deletion (column I with any value like "x", "delete", "1", etc.)
-      const rows = data?.values || [];
-      if (rows.length > 1 && onDeleteTransaction) {
-        let deletedCount = 0;
-        
-        for (let i = 1; i < rows.length; i++) {
-          const row = rows[i];
-          const transactionId = row[0]; // ID is now in first column
-          const deleteMarker = row[8]?.toString().trim().toLowerCase(); // DELETE column (I)
-          
-          if (deleteMarker && deleteMarker !== '' && transactionId) {
-            try {
-              await onDeleteTransaction(transactionId);
-              deletedCount++;
-            } catch (err) {
-              console.error(`Failed to delete transaction ${transactionId}:`, err);
-            }
-          }
-        }
-        
-        if (deletedCount > 0) {
-          toast({
-            title: 'Удаление завершено',
-            description: `Удалено ${deletedCount} транзакций`,
-          });
-          
-          // Re-export to update the sheet without deleted rows
-          setTimeout(() => {
-            syncToSheets(transactions.filter(t => 
-              !rows.some((row: string[]) => row[0] === t.id && row[8]?.toString().trim())
-            ));
-          }, 500);
-          
-          return;
-        }
-      }
-
-      toast({
-        title: 'Импорт завершен',
-        description: `Получено ${rows.length - 1} строк данных`,
-      });
-    } catch (error) {
-      console.error('Import error:', error);
-      toast({
-        title: 'Ошибка импорта',
-        description: error instanceof Error ? error.message : 'Неизвестная ошибка',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsImporting(false);
     }
   };
 
@@ -1185,16 +741,6 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {syncStatus === 'syncing' && (
-            <RefreshCw className="w-4 h-4 animate-spin text-muted-foreground" />
-          )}
-          {syncStatus === 'success' && autoSync && (
-            <Cloud className="w-4 h-4 text-green-500" />
-          )}
-          {syncStatus === 'error' && (
-            <CloudOff className="w-4 h-4 text-destructive" />
-          )}
-          
           <Dialog open={settingsDialogOpen} onOpenChange={setSettingsDialogOpen}>
             <DialogContent>
               <DialogHeader>
@@ -1297,43 +843,6 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, getCategory
         </div>)}
         <Button variant="outline" className="w-full gap-2" onClick={() => openExportSettings('transactions')}><Plus className="h-4 w-4" />Добавить экспорт</Button>
       </div>
-      
-      {spreadsheetId && (
-        <>
-          <div className="space-y-3">
-            <div className="flex items-center space-x-2 p-3 bg-muted/50 rounded-lg">
-              <Switch
-                id="auto-sync"
-                checked={autoSync}
-                onCheckedChange={handleAutoSyncChange}
-              />
-              <Label htmlFor="auto-sync" className="cursor-pointer flex-1">
-                Автоматическая синхронизация
-              </Label>
-            </div>
-            
-            <div className="flex items-center space-x-2 p-3 bg-muted/50 rounded-lg">
-              <Switch
-                id="auto-delete-check"
-                checked={autoDeleteCheck}
-                onCheckedChange={handleAutoDeleteCheckChange}
-              />
-              <Label htmlFor="auto-delete-check" className="cursor-pointer flex-1">
-                Автопроверка удалений (каждую минуту)
-              </Label>
-            </div>
-          </div>
-          
-          <div className="text-xs text-muted-foreground space-y-1">
-            {lastSyncTime && (
-              <p>Последняя синхронизация: {lastSyncTime.toLocaleTimeString('pl-PL')}</p>
-            )}
-            {lastDeleteCheckTime && autoDeleteCheck && (
-              <p>Последняя проверка удалений: {lastDeleteCheckTime.toLocaleTimeString('pl-PL')}</p>
-            )}
-          </div>
-        </>
-      )}
       
     </div>
   );
