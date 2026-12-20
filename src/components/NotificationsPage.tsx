@@ -658,7 +658,7 @@ const NotificationCard = ({
   );
 };
 
-export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: number[] }) => {
+export const NotificationsPage = () => {
   const {
     notifications,
     unreadCount,
@@ -696,15 +696,16 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
   const drawingCashierSignature = useRef(false);
   const [downloadingArchive, setDownloadingArchive] = useState<string | null>(null);
   const [expandedArchiveGroups, setExpandedArchiveGroups] = useState<Set<string>>(new Set());
+  const hasInitializedArchiveGroups = useRef(false);
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<Set<string>>(new Set());
   const [selectedNotificationIds, setSelectedNotificationIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isRestoringPdfs, setIsRestoringPdfs] = useState(false);
 
-  const yearFilteredNotifications = notifications.filter(notification => {
-    if (!selectedYears.length) return false;
-    return selectedYears.includes(new Date(notification.created_at).getFullYear());
-  });
+  // The year picker controls the financial dashboard. Notifications and their
+  // PDF archive are a complete document history and must not disappear when a
+  // different accounting year is selected.
+  const yearFilteredNotifications = notifications;
   const selectedNotifications = yearFilteredNotifications.filter(notification => selectedNotificationIds.has(notification.id));
 
   const toggleNotificationSelection = (id: string, selected: boolean) => {
@@ -1943,6 +1944,16 @@ export const NotificationsPage = ({ selectedYears = [] }: { selectedYears?: numb
     (groups[key] ||= []).push(notification);
     return groups;
   }, {});
+  const archiveGroupKeys = Object.keys(archiveGroups);
+
+  // Archive documents are present even when their folders are collapsed. Open
+  // the available folders on entry so they are immediately visible instead of
+  // looking as if the archive disappeared.
+  useEffect(() => {
+    if (hasInitializedArchiveGroups.current || archiveGroupKeys.length === 0) return;
+    hasInitializedArchiveGroups.current = true;
+    setExpandedArchiveGroups(new Set(archiveGroupKeys));
+  }, [archiveGroupKeys.join('|')]);
 
   const downloadArchive = async (key: string, items: Notification[]) => {
     setDownloadingArchive(key);

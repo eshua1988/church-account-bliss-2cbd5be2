@@ -1123,7 +1123,7 @@ const Index = () => {
 
           {/* Notifications Tab */}
           {activeTab === 'notifications' && (
-            <DeferredSection><NotificationsPage selectedYears={selectedYears} /></DeferredSection>
+            <DeferredSection><NotificationsPage /></DeferredSection>
           )}
 
           {activeTab === 'links' && <DeferredSection><LinksPage onSyncSheetExport={async exportId => {
