@@ -42,7 +42,7 @@ Deno.serve(async (request) => {
     const [transactionsResult, totalsResult, categoriesResult] = await Promise.all([
       transactionQuery,
       admin.from("transactions").select("currency, type, amount").eq("user_id", userId),
-      admin.from("categories").select("id, user_id, name, type, sort_order, created_at").eq("user_id", userId).order("sort_order", { ascending: true }),
+      admin.from("categories").select("id, user_id, name, type, sort_order, created_at, planning_year, planned_amount").eq("user_id", userId).order("sort_order", { ascending: true }),
     ]);
     if (transactionsResult.error) throw transactionsResult.error;
     if (totalsResult.error) throw totalsResult.error;

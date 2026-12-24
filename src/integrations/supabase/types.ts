@@ -49,6 +49,8 @@ export type Database = {
           created_at: string
           id: string
           name: string
+          planning_year: number | null
+          planned_amount: number | null
           sort_order: number
           type: string
           user_id: string
@@ -57,6 +59,8 @@ export type Database = {
           created_at?: string
           id?: string
           name: string
+          planning_year?: number | null
+          planned_amount?: number | null
           sort_order?: number
           type: string
           user_id: string
@@ -65,6 +69,8 @@ export type Database = {
           created_at?: string
           id?: string
           name?: string
+          planning_year?: number | null
+          planned_amount?: number | null
           sort_order?: number
           type?: string
           user_id?: string

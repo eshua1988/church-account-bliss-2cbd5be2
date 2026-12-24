@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { TransactionType, Transaction } from '@/types/transaction';
-import { Category } from '@/hooks/useSupabaseCategories';
+import { Category, CategoryPlan } from '@/hooks/useSupabaseCategories';
 import { Plus, Trash2, Tag, Pencil, Check, X, GripVertical, ArrowUp, ArrowDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/contexts/LanguageContext';
@@ -20,9 +20,10 @@ interface DepartmentRule {
 
 interface CategoryManagerProps {
   categories: Category[];
-  onAdd: (name: string, type: TransactionType) => void | Promise<void>;
+  onAdd: (name: string, type: TransactionType, plan?: CategoryPlan) => void | Promise<void>;
   onDelete: (id: string) => void;
-  onUpdate?: (id: string, name: string) => void;
+  onUpdate?: (id: string, name: string, plan?: CategoryPlan) => void | Promise<void>;
+  selectedYear?: number;
   onReorder?: (type: TransactionType, fromIndex: number, toIndex: number) => void;
   transactions?: Transaction[];
   onBulkUpdateDepartment?: (ids: string[], departmentName: string) => Promise<void>;
@@ -71,12 +72,37 @@ const matchesSearchTerms = (tx: Transaction, type: 'income' | 'expense', terms: 
   return terms.some(term => title.includes(term) || desc.includes(term));
 };
 
-export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReorder, transactions = [], onBulkUpdateDepartment }: CategoryManagerProps) => {
+export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReorder, transactions = [], onBulkUpdateDepartment, selectedYear }: CategoryManagerProps) => {
   const { t } = useTranslation();
   const [activeType, setActiveType] = useState<TransactionType | 'extension'>('income');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [newYear, setNewYear] = useState('');
+  const [newAmount, setNewAmount] = useState('');
+  const [editingYear, setEditingYear] = useState('');
+  const [editingAmount, setEditingAmount] = useState('');
+  const [planError, setPlanError] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  const parsePlan = (yearText: string, amountText: string): CategoryPlan | null => {
+    const year = yearText.trim();
+    const amount = amountText.trim().replace(',', '.');
+    if (year && (!/^\d{4}$/.test(year) || Number(year) < 1900)) {
+      setPlanError('Укажите год четырьмя цифрами, начиная с 1900.');
+      return null;
+    }
+    if (amount && (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)))) {
+      setPlanError('Укажите неотрицательную сумму, не более двух знаков после запятой.');
+      return null;
+    }
+    if (amount && !year) {
+      setPlanError('Для плановой суммы укажите год.');
+      return null;
+    }
+    setPlanError('');
+    return { planningYear: year ? Number(year) : null, plannedAmount: amount ? Number(amount) : null };
+  };
   const [extDepartment, setExtDepartment] = useState('');
   const [extSearchText, setExtSearchText] = useState('');
   const [extType, setExtType] = useState<'income' | 'expense'>('expense');
@@ -246,10 +272,15 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
       .map(s => s.trim())
       .filter(s => s.length > 0);
     if (names.length === 0) return;
-    for (const name of names) {
-      await onAdd(name, activeType);
-    }
-    setNewCategoryName('');
+    if (activeType === 'extension' || savingCategory) return;
+    const plan = activeType === 'expense' ? parsePlan(newYear, newAmount) : undefined;
+    if (plan === null) return;
+    setSavingCategory(true);
+    try {
+      for (const name of names) await onAdd(name, activeType, plan);
+      setNewCategoryName('');
+      setNewAmount('');
+    } catch { /* The parent reports the error. */ } finally { setSavingCategory(false); }
   };
 
   const handleKeyDown = async (e: React.KeyboardEvent) => {
@@ -262,6 +293,9 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
   const startEdit = (category: Category) => {
     setEditingId(category.id);
     setEditingName(category.name);
+    setEditingYear(category.planningYear?.toString() || '');
+    setEditingAmount(category.plannedAmount?.toString() || '');
+    setPlanError('');
   };
 
   const cancelEdit = () => {
@@ -269,11 +303,13 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
     setEditingName('');
   };
 
-  const saveEdit = () => {
-    if (editingId && editingName.trim() && onUpdate) {
-      onUpdate(editingId, editingName.trim());
-    }
-    cancelEdit();
+  const saveEdit = async () => {
+    if (!editingId || !editingName.trim() || !onUpdate || savingCategory) return;
+    const plan = activeType === 'expense' ? parsePlan(editingYear, editingAmount) : undefined;
+    if (plan === null) return;
+    setSavingCategory(true);
+    try { await onUpdate(editingId, editingName.trim(), plan); cancelEdit(); }
+    catch { /* The parent reports the error. */ } finally { setSavingCategory(false); }
   };
 
   const handleEditKeyDown = (e: React.KeyboardEvent) => {
@@ -488,7 +524,7 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
           />
           <Button
             onClick={handleAdd}
-            disabled={!newCategoryName.trim()}
+            disabled={!newCategoryName.trim() || savingCategory}
             className={cn(
               activeType === 'income'
                 ? 'bg-success hover:bg-success/90'
@@ -498,6 +534,11 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
             <Plus className="w-4 h-4" />
           </Button>
         </div>
+        {activeType === 'expense' && <div className="grid gap-2 sm:grid-cols-2">
+          <div className="space-y-1"><Label htmlFor="category-year">Год</Label><Input id="category-year" inputMode="numeric" placeholder={String(selectedYear || new Date().getFullYear())} value={newYear} onChange={event => setNewYear(event.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="category-amount">Плановая сумма</Label><Input id="category-amount" inputMode="decimal" placeholder="Сумма на год" value={newAmount} onChange={event => setNewAmount(event.target.value)} /></div>
+        </div>}
+        {planError && <p className="text-sm text-destructive" role="alert">{planError}</p>}
       </div>
 
       {/* Categories List */}
@@ -518,13 +559,19 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
               >
                 {editingId === category.id ? (
                   <>
-                    <Input
+                    <div className="flex-1 space-y-2"><Input
                       value={editingName}
                       onChange={(e) => setEditingName(e.target.value)}
                       onKeyDown={handleEditKeyDown}
                       className="flex-1"
                       autoFocus
                     />
+                    {activeType === 'expense' && <div className="grid gap-2 sm:grid-cols-2">
+                      <div><Label htmlFor={`year-${category.id}`}>Год</Label><Input id={`year-${category.id}`} inputMode="numeric" value={editingYear} onChange={event => setEditingYear(event.target.value)} onKeyDown={handleEditKeyDown} /></div>
+                      <div><Label htmlFor={`amount-${category.id}`}>Плановая сумма</Label><Input id={`amount-${category.id}`} inputMode="decimal" value={editingAmount} onChange={event => setEditingAmount(event.target.value)} onKeyDown={handleEditKeyDown} /></div>
+                    </div>}
+                    {planError && <p className="text-sm text-destructive" role="alert">{planError}</p>}
+                    </div>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -551,6 +598,7 @@ export const CategoryManager = ({ categories, onAdd, onDelete, onUpdate, onReord
                         activeType === 'income' ? 'text-success' : 'text-destructive'
                       )} />
                       <span className="font-medium text-foreground truncate">{category.name}</span>
+                      {category.type === 'expense' && category.planningYear != null && <span className="text-xs text-muted-foreground">{category.planningYear}{category.plannedAmount != null ? ` · ${category.plannedAmount.toLocaleString('ru-RU')}` : ''}</span>}
                       <span className="text-xs text-muted-foreground shrink-0">({categoryCounts[category.id] || 0})</span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">

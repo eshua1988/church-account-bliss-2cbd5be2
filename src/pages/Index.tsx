@@ -583,16 +583,17 @@ const Index = () => {
     }
   };
 
-  const handleAddCategory = async (name: string, type: 'income' | 'expense') => {
+  const handleAddCategory = async (name: string, type: 'income' | 'expense', plan?: { planningYear: number | null; plannedAmount: number | null }) => {
     try {
-      await addCategory(name, type);
+      await addCategory(name, type, plan);
       toast({ title: t('categoryAdded'), description: name });
     } catch (error) {
       toast({
         title: 'Ошибка',
-        description: 'Не удалось добавить категорию',
+        description: error instanceof Error ? error.message : 'Не удалось добавить категорию',
         variant: 'destructive',
       });
+      throw error;
     }
   };
 
@@ -610,16 +611,17 @@ const Index = () => {
     }
   };
 
-  const handleUpdateCategory = async (id: string, name: string) => {
+  const handleUpdateCategory = async (id: string, name: string, plan?: { planningYear: number | null; plannedAmount: number | null }) => {
     try {
-      await updateCategory(id, name);
+      await updateCategory(id, name, plan);
       toast({ title: t('categoryUpdated'), description: name });
     } catch (error) {
       toast({
         title: 'Ошибка',
-        description: 'Не удалось обновить категорию',
+        description: error instanceof Error ? error.message : 'Не удалось обновить категорию',
         variant: 'destructive',
       });
+      throw error;
     }
   };
 
@@ -966,6 +968,7 @@ const Index = () => {
                   <div className="px-4 pb-4 sm:px-6 sm:pb-6">
                     <DeferredSection><CategoryManager
                       categories={categories} 
+                      selectedYear={selectedYears.length === 1 ? selectedYears[0] : undefined}
                       onAdd={handleAddCategory} 
                       onDelete={handleDeleteCategory} 
                       onUpdate={handleUpdateCategory}

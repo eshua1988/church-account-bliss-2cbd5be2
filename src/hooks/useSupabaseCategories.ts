@@ -10,7 +10,11 @@ export interface Category {
   name: string;
   type: TransactionType;
   sortOrder: number;
+  planningYear?: number | null;
+  plannedAmount?: number | null;
 }
+
+export type CategoryPlan = { planningYear: number | null; plannedAmount: number | null };
 
 interface DbCategory {
   id: string;
@@ -19,6 +23,8 @@ interface DbCategory {
   type: string;
   sort_order: number;
   created_at: string;
+  planning_year?: number | null;
+  planned_amount?: number | null;
 }
 
 const DEFAULT_CATEGORIES: Omit<Category, 'id'>[] = [
@@ -42,6 +48,8 @@ const mapDbToCategory = (dbCat: DbCategory): Category => ({
   name: dbCat.name,
   type: dbCat.type as TransactionType,
   sortOrder: dbCat.sort_order,
+  planningYear: dbCat.planning_year ?? null,
+  plannedAmount: dbCat.planned_amount == null ? null : Number(dbCat.planned_amount),
 });
 
 const normalizeCategoryName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -158,7 +166,7 @@ export const useSupabaseCategories = () => {
     fetchCategories();
   }, [fetchCategories]);
 
-  const addCategory = useCallback(async (name: string, type: TransactionType) => {
+  const addCategory = useCallback(async (name: string, type: TransactionType, plan?: CategoryPlan) => {
     if (!user) throw new Error('User not authenticated');
 
     const trimmedName = name.trim();
@@ -167,7 +175,7 @@ export const useSupabaseCategories = () => {
     const existing = categories.find(
       c => c.type === type && normalizeCategoryName(c.name) === normalizeCategoryName(trimmedName)
     );
-    if (existing) return existing;
+    if (existing) throw new Error('Категория с таким названием уже существует');
 
     const maxOrder = categories
       .filter(c => c.type === type)
@@ -180,7 +188,8 @@ export const useSupabaseCategories = () => {
         name: trimmedName,
         type,
         sort_order: maxOrder + 1,
-      })
+        ...(type === 'expense' && plan ? { planning_year: plan.planningYear, planned_amount: plan.plannedAmount } : {}),
+      } as any)
       .select()
       .single();
 
@@ -203,7 +212,7 @@ export const useSupabaseCategories = () => {
     setCategories(prev => prev.filter(c => c.id !== id));
   }, []);
 
-  const updateCategory = useCallback(async (id: string, name: string) => {
+  const updateCategory = useCallback(async (id: string, name: string, plan?: CategoryPlan) => {
     const trimmedName = name.trim();
     if (!trimmedName) return;
 
@@ -216,18 +225,18 @@ export const useSupabaseCategories = () => {
         normalizeCategoryName(c.name) === normalizeCategoryName(trimmedName)
       )
     ) {
-      return;
+      throw new Error('Категория с таким названием уже существует');
     }
 
     const { error } = await supabase
       .from('categories')
-      .update({ name: trimmedName })
+      .update({ name: trimmedName, ...(plan ? { planning_year: plan.planningYear, planned_amount: plan.plannedAmount } : {}) } as any)
       .eq('id', id);
 
     if (error) throw error;
 
     setCategories(prev => prev.map(c => 
-      c.id === id ? { ...c, name: trimmedName } : c
+      c.id === id ? { ...c, name: trimmedName, ...(plan || {}) } : c
     ));
   }, [categories]);
 
