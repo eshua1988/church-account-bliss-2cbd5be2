@@ -1947,23 +1947,15 @@ export const NotificationsPage = () => {
     return groups;
   }, {});
 
-  const downloadArchive = async (key: string, items: Notification[]) => {
-    setDownloadingArchive(key);
+  const downloadArchive = async (year: string, items: Notification[]) => {
+    setDownloadingArchive(year);
     try {
       const zip = new JSZip();
-      const [year, type] = key.split('-');
-      const folderName = `${year} ${type === 'income' ? 'доход' : 'расход'}`;
-      const folder = zip.folder(folderName);
+      const folder = zip.folder(year);
       if (!folder) throw new Error('Не удалось создать архив');
+      folder.folder('Доходы');
+      folder.folder('Расходы');
 
-      const safeFilePart = (value: unknown, fallback: string) => {
-        const cleaned = String(value || fallback)
-          .replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .replace(/[. ]+$/g, '');
-        return cleaned || fallback;
-      };
       const usedArchiveNames = new Set<string>();
 
       const getArchiveFileName = (notification: Notification) => {
@@ -1982,14 +1974,18 @@ export const NotificationsPage = () => {
 
       for (const notification of items) {
         const { blob } = await getNotificationPdf(notification);
-        const monthFolder = folder.folder(getNotificationArchiveMonth(notification));
+        const category = notification.metadata?.archive_type === 'income' ? 'Доходы' : 'Расходы';
+        const month = getNotificationArchiveMonth(notification);
+        const monthFolder = folder.folder(category)?.folder(month);
+        if (!monthFolder) throw new Error('Не удалось создать папку архива');
         const baseArchiveName = getArchiveFileName(notification).slice(0, -4);
         let archiveFileName = `${baseArchiveName}.pdf`;
-        if (usedArchiveNames.has(archiveFileName)) {
-          archiveFileName = `${baseArchiveName} — ${notification.id.slice(0, 8)}.pdf`;
+        const nameKey = (name: string) => `${category}/${month}/${name}`;
+        if (usedArchiveNames.has(nameKey(archiveFileName))) {
+          archiveFileName = `${baseArchiveName} — ${notification.id}.pdf`;
         }
-        usedArchiveNames.add(archiveFileName);
-        monthFolder?.file(archiveFileName, blob);
+        usedArchiveNames.add(nameKey(archiveFileName));
+        monthFolder.file(archiveFileName, blob);
       }
 
       const archiveBlob = await zip.generateAsync({
@@ -2000,7 +1996,7 @@ export const NotificationsPage = () => {
       const url = URL.createObjectURL(archiveBlob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `${folderName}.zip`;
+      anchor.download = `${year}.zip`;
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -2293,7 +2289,8 @@ export const NotificationsPage = () => {
             const yearGroups = Object.entries(archiveGroups).filter(([key]) => key.startsWith(`${year}-`));
             const yearCount = yearGroups.reduce((total, [, items]) => total + items.length, 0);
             return <div key={year} className="rounded-xl border border-border bg-card p-4">
-              <button type="button" className="flex w-full items-center gap-3 text-left" aria-expanded={yearExpanded} onClick={() => setExpandedArchiveYears(previous => {
+              <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-expanded={yearExpanded} onClick={() => setExpandedArchiveYears(previous => {
                 const next = new Set(previous);
                 if (next.has(year)) next.delete(year); else next.add(year);
                 return next;
@@ -2302,6 +2299,11 @@ export const NotificationsPage = () => {
                 <div className="flex-1"><p className="font-semibold">{year}</p><p className="text-xs text-muted-foreground">PDF-файлов: {yearCount}</p></div>
                 <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', yearExpanded && 'rotate-180')} />
               </button>
+              <Button variant="outline" size="sm" className="gap-2" onClick={() => void downloadArchive(year, yearGroups.flatMap(([, items]) => items))} disabled={downloadingArchive !== null}>
+                {downloadingArchive === year ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                Скачать ZIP
+              </Button>
+              </div>
               {yearExpanded && <div className="mt-4 space-y-3 border-t border-border pt-3">{yearGroups.map(([key, items]) => {
             const [, type] = key.split('-');
             const label = type === 'income' ? 'Доходы' : 'Расходы';
@@ -2327,20 +2329,6 @@ export const NotificationsPage = () => {
                     </div>
                     <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", isExpanded && "rotate-180")} />
                   </button>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-2"
-                      onClick={() => downloadArchive(key, items)}
-                      disabled={downloadingArchive === key}
-                    >
-                      {downloadingArchive === key
-                        ? <Loader2 className="h-4 w-4 animate-spin" />
-                        : <Download className="h-4 w-4" />}
-                      Скачать ZIP
-                    </Button>
-                  </div>
                 </div>
                 {isExpanded && (
                   <div className="mt-4 space-y-2 border-t border-border pt-3">
