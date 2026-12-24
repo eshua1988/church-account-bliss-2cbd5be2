@@ -58,8 +58,6 @@ const isRuleRequestNotification = (notification: Notification) =>
 const isDepositNotification = (notification: Notification) =>
   notification.type === 'deposit' || notification.metadata?.document_type === 'deposit';
 
-const NOTIFICATIONS_PAGE_SIZE = 25;
-
 // R2 uploads use a short-lived URL returned by the Edge Function. During the
 // migration, old deployments can still return a Supabase signed-upload token.
 const uploadPdfToSignedTarget = async (target: any, file: Blob) => {
@@ -677,7 +675,7 @@ export const NotificationsPage = () => {
   const { categories } = useSupabaseCategories();
 
   const [activeTab, setActiveTab] = useState<'all' | 'income' | 'no_photos' | 'extension'>('all');
-  const [visibleNotificationsLimit, setVisibleNotificationsLimit] = useState(NOTIFICATIONS_PAGE_SIZE);
+  const [expandedNotificationYears, setExpandedNotificationYears] = useState<Set<string>>(new Set());
   const [deptMap, setDeptMap] = useState<Record<string, string>>({});
   const [fallbackToken, setFallbackToken] = useState<string | undefined>();
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -1906,7 +1904,12 @@ export const NotificationsPage = () => {
       : activeTab === 'all'
         ? withPhotos
         : withoutPhotos;
-  const selectableNotifications = activeTab === 'extension' ? [...ruleRequests, ...reminderAlerts] : displayed;
+  const currentYear = new Date().getFullYear();
+  const notificationYear = (notification: Notification) => new Date(notification.created_at).getFullYear();
+  const selectableNotifications = activeTab === 'extension' ? [...ruleRequests, ...reminderAlerts] : displayed.filter(notification => {
+    const year = notificationYear(notification);
+    return year === currentYear || expandedNotificationYears.has(`${activeTab}-${year}`);
+  });
   const selectedInCurrentTab = selectableNotifications.filter(notification => selectedNotificationIds.has(notification.id));
   const areAllCurrentTabNotificationsSelected = selectableNotifications.length > 0
     && selectedInCurrentTab.length === selectableNotifications.length;
@@ -1922,16 +1925,9 @@ export const NotificationsPage = () => {
       return next;
     });
   };
-  const visibleExtensionIds = new Set(
-    extensionNotifications.slice(0, visibleNotificationsLimit).map(notification => notification.id),
-  );
   const visibleNotifications = activeTab === 'extension'
-    ? [...ruleRequests, ...reminderAlerts].filter(notification => visibleExtensionIds.has(notification.id))
-    : displayed.slice(0, visibleNotificationsLimit);
-  const visibleArchivedNotifications = archivedNotifications.filter(notification => visibleExtensionIds.has(notification.id));
-  const currentTabCount = activeTab === 'extension' ? extensionNotifications.length : displayed.length;
-  const hasMoreNotifications = currentTabCount > visibleNotificationsLimit;
-  const isNotificationsExpanded = visibleNotificationsLimit > NOTIFICATIONS_PAGE_SIZE;
+    ? [...ruleRequests, ...reminderAlerts]
+    : selectableNotifications;
   const incomeUnread = incomeNotifications.filter(n => !n.is_read).length;
   const noPhotosUnread = withoutPhotos.filter(n => !n.is_read).length;
   const ruleRequestsUnread = ruleRequests.filter(n => !n.is_read).length;
@@ -2163,7 +2159,7 @@ export const NotificationsPage = () => {
       {/* Tabs */}
       <div className="mb-5 flex max-w-full gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border">
         <button
-          onClick={() => { setActiveTab('all'); setVisibleNotificationsLimit(NOTIFICATIONS_PAGE_SIZE); }}
+          onClick={() => setActiveTab('all')}
           className={cn(
             'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
             activeTab === 'all'
@@ -2179,7 +2175,7 @@ export const NotificationsPage = () => {
           )}
         </button>
         <button
-          onClick={() => { setActiveTab('income'); setVisibleNotificationsLimit(NOTIFICATIONS_PAGE_SIZE); }}
+          onClick={() => setActiveTab('income')}
           className={cn(
             'flex items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap',
             activeTab === 'income'
@@ -2201,7 +2197,7 @@ export const NotificationsPage = () => {
           )}
         </button>
         <button
-          onClick={() => { setActiveTab('no_photos'); setVisibleNotificationsLimit(NOTIFICATIONS_PAGE_SIZE); }}
+          onClick={() => setActiveTab('no_photos')}
           className={cn(
             'flex items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap',
             activeTab === 'no_photos'
@@ -2223,7 +2219,7 @@ export const NotificationsPage = () => {
           )}
         </button>
         <button
-          onClick={() => { setActiveTab('extension'); setVisibleNotificationsLimit(NOTIFICATIONS_PAGE_SIZE); }}
+          onClick={() => setActiveTab('extension')}
           className={cn(
             'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap',
             activeTab === 'extension'
@@ -2418,16 +2414,8 @@ export const NotificationsPage = () => {
               onArchive={activeTab === 'extension' ? undefined : setArchiveTarget}
               onChangeDepartment={(item) => {
                 setDepartmentTarget(item);
-                setSelectedDepartment(
-                  String(
-                    item.metadata?.department_name
-                    || deptMap[item.metadata?.transaction_id as string]
-                    || '',
-                  ),
-                );
-                setAllowAmountEditOnReceiptUpload(
-                  item.metadata?.allow_amount_edit_on_receipt_upload !== false,
-                );
+                setSelectedDepartment(String(item.metadata?.department_name || deptMap[item.metadata?.transaction_id as string] || ''));
+                setAllowAmountEditOnReceiptUpload(item.metadata?.allow_amount_edit_on_receipt_upload !== false);
               }}
               onEditDepositPdf={openDepositPdfEditor}
               onEditDepositDetails={openDepositDetailsEditor}
@@ -2438,25 +2426,15 @@ export const NotificationsPage = () => {
               onSelectedChange={toggleNotificationSelection}
             />
           ))}
-          {currentTabCount > NOTIFICATIONS_PAGE_SIZE && (
-            <div className="flex justify-center pt-2">
-              <Button
-                variant="outline"
-                onClick={() => setVisibleNotificationsLimit(
-                  isNotificationsExpanded
-                    ? NOTIFICATIONS_PAGE_SIZE
-                    : visibleNotificationsLimit + NOTIFICATIONS_PAGE_SIZE,
-                )}
-              >
-                {hasMoreNotifications
-                  ? `Показать ещё ${Math.min(NOTIFICATIONS_PAGE_SIZE, currentTabCount - visibleNotificationsLimit)}`
-                  : 'Свернуть'}
-              </Button>
-            </div>
-          )}
-          <p className="text-xs text-center text-muted-foreground pt-2">
-            Показано {Math.min(visibleNotificationsLimit, currentTabCount)} из {currentTabCount} уведомлений
-          </p>
+          {activeTab !== 'extension' && [...new Set(displayed.map(notificationYear))].filter(year => year !== currentYear).sort((a, b) => b - a).map(year => {
+            const key = `${activeTab}-${year}`;
+            const expanded = expandedNotificationYears.has(key);
+            return <Button key={key} variant="outline" className="w-full justify-between" onClick={() => setExpandedNotificationYears(previous => {
+              const next = new Set(previous);
+              if (next.has(key)) next.delete(key); else next.add(key);
+              return next;
+            })}>{expanded ? 'Скрыть' : 'Показать'} {year} ({displayed.filter(item => notificationYear(item) === year).length}) <ChevronDown className={cn('h-4 w-4', expanded && 'rotate-180')} /></Button>;
+          })}
         </div>
       )}
 
