@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { openPdfUrl } from '@/lib/pdfDownload';
 import { syncPdfArchiveExportsOnly } from '@/components/GoogleSheetsSync';
 import { useAuth } from '@/contexts/AuthContext';
-import { selectProtocolArchiveEntries } from '@/lib/pdfArchiveExport';
+import { archiveReceiptIdentity, deduplicateArchiveExportEntries, selectProtocolArchiveEntries } from '@/lib/pdfArchiveExport';
 
 interface PdfArchiveStatisticsProps {
   categories: { id: string; name: string; type: string }[];
@@ -52,7 +52,10 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
     })();
     return () => { cancelled = true; };
   }, [user]);
-  const allArchiveTransactions = useMemo<Transaction[]>(() => entries.map(entry => {
+  const distinctEntries = useMemo(() => deduplicateArchiveExportEntries(
+    entries, new Set(protocolSources.map(source => source.id).filter(Boolean)),
+  ), [entries, protocolSources]);
+  const allArchiveTransactions = useMemo<Transaction[]>(() => distinctEntries.map(entry => {
     const date = new Date(entry.document_date);
     const basis = entry.basis || entry.department_name || 'Архивный PDF';
     return {
@@ -69,7 +72,7 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
       departmentName: entry.department_name || basis,
       comment: 'PDF-архив',
     };
-  }), [entries]);
+  }), [distinctEntries]);
 
   // A selected year narrows archive rows, but PDF balances are cumulative just
   // like bank balances and must continue to show the full archive total.
@@ -122,6 +125,13 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
     const entryIds = transactionIds.map(id => id.replace(/^pdf-/, '')).filter(Boolean);
     const selectedEntries = entries.filter(entry => entryIds.includes(entry.id));
     if (!selectedEntries.length) return false;
+    if (selectedEntries.some(entry => {
+      const key = archiveReceiptIdentity(entry);
+      return key && entries.some(other => other.id !== entry.id && archiveReceiptIdentity(other) === key);
+    })) {
+      toast({ title: 'Не удалось безопасно удалить запись', description: 'В архиве есть похожие копии этой транзакции. Сначала необходимо сверить их.', variant: 'destructive' });
+      return false;
+    }
     if (!window.confirm(`Удалить без возможности восстановления ${selectedEntries.length} PDF-транзакц. из базы и Google Sheets?`)) return false;
     try {
       // Legacy recovery reads the notification metadata. Remember deleted receipt

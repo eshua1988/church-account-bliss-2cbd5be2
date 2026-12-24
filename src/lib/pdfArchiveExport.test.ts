@@ -53,3 +53,20 @@ it('falls back to deduplicated PDF entries when the original reminder entry is m
   const recovered = entry('b', 'protocol', 'restored', 5000);
   assert.equal(selectProtocolArchiveEntries([original, recovered], [{ id: 'missing', path: 'protocol' }]).length, 1);
 });
+
+it('retains the reminder entry when a shorter recovered group is used for the count', () => {
+  const entries = [entry('copy', 'protocol', 'recovered', 5000),
+    entry('older', 'protocol', 'original', 5000), entry('actual', 'protocol', 'original', 5000)];
+  const result = deduplicateArchiveExportEntries(entries, new Set(['actual']));
+  assert.deepEqual(result.map(item => item.id), ['actual']);
+  assert.deepEqual(selectProtocolArchiveEntries(entries, [{ id: 'actual', path: 'protocol' }]).map(item => item.id), ['actual']);
+});
+
+it('deduplicates separately by currency without merging separate PDFs or unlinked entries', () => {
+  const entries = [entry('a', 'one', 'first', 100), entry('b', 'one', 'restored', 100),
+    entry('c', 'one', 'first', 100, 'USD'), entry('d', 'one', 'restored', 100, 'USD'),
+    entry('e', 'two', 'first', 100), { ...entry('f', 'one', 'first', 100), source_notification_id: null }];
+  const result = deduplicateArchiveExportEntries(entries);
+  assert.equal(result.filter(item => item.currency === 'PLN').length, 3);
+  assert.equal(result.filter(item => item.currency === 'USD').length, 1);
+});
