@@ -34,13 +34,26 @@ const getPdfBlob = async (notification: Notification, signal?: AbortSignal) => {
   // Old archives have not been copied to R2 yet, so a direct R2 signed link
   // produces 404 even though the document still exists in Supabase.
   const params = new URLSearchParams({ action: 'download', filePath, userId: notification.user_id });
-  const response = await fetch(
-    `${supabaseUrl}/functions/v1/upload-payout-pdf?${params}`,
-    { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` }, signal },
-  );
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      response = await fetch(
+        `${supabaseUrl}/functions/v1/upload-payout-pdf?${params}`,
+        { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` }, signal },
+      );
+      if (response.status < 500 || attempt === 2) break;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (attempt === 2) {
+        throw new Error(`Не удалось загрузить PDF «${filePath.split('/').pop()}»: ошибка соединения с Supabase`);
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+  if (!response) throw new Error(`Не удалось загрузить PDF «${filePath.split('/').pop()}»`);
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    throw new Error(result.error || `PDF HTTP ${response.status}`);
+    throw new Error(`PDF «${filePath.split('/').pop()}»: ${result.error || `HTTP ${response.status}`}`);
   }
   return {
     blob: await response.blob(),
