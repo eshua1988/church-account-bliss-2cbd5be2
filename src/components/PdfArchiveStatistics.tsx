@@ -11,6 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { openPdfUrl } from '@/lib/pdfDownload';
 import { syncPdfArchiveExportsOnly } from '@/components/GoogleSheetsSync';
 import { useAuth } from '@/contexts/AuthContext';
+import { selectProtocolArchiveEntries } from '@/lib/pdfArchiveExport';
 
 interface PdfArchiveStatisticsProps {
   categories: { id: string; name: string; type: string }[];
@@ -28,13 +29,11 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
   const { toast } = useToast();
   const { user } = useAuth();
   const { entries } = usePdfArchiveEntries();
-  const [protocolSourceIds, setProtocolSourceIds] = useState<string[]>([]);
-  const [protocolSourcePaths, setProtocolSourcePaths] = useState<string[]>([]);
+  const [protocolSources, setProtocolSources] = useState<Array<{ id: string; path: string }>>([]);
 
   useEffect(() => {
     if (!user) {
-      setProtocolSourceIds([]);
-      setProtocolSourcePaths([]);
+      setProtocolSources([]);
       return;
     }
     let cancelled = false;
@@ -46,8 +45,10 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
         .not('recurring_pdf', 'is', null);
       if (error || cancelled) return;
       const decisions = (data || []).map((row: any) => row.recurring_pdf || {});
-      setProtocolSourceIds(decisions.map((decision: any) => String(decision.source_entry_id || '')).filter(Boolean));
-      setProtocolSourcePaths(decisions.map((decision: any) => String(decision.source_pdf_path || '')).filter(Boolean));
+      setProtocolSources(decisions.map((decision: any) => ({
+        id: String(decision.source_entry_id || ''),
+        path: String(decision.source_pdf_path || ''),
+      })).filter((source: { id: string; path: string }) => source.id || source.path));
     })();
     return () => { cancelled = true; };
   }, [user]);
@@ -78,13 +79,11 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
   }), [allArchiveTransactions, selectedYears]);
 
   const protocolTransactions = useMemo(() => {
-    const ids = new Set(protocolSourceIds);
-    const paths = new Set(protocolSourcePaths);
+    const distinctIds = new Set(selectProtocolArchiveEntries(entries, protocolSources).map(entry => entry.id));
     return archiveTransactions.filter(transaction =>
-      ids.has(transaction.id.replace(/^pdf-/, '')) ||
-      Boolean(transaction.sourcePdfPath && paths.has(transaction.sourcePdfPath)),
+      distinctIds.has(transaction.id.replace(/^pdf-/, '')),
     );
-  }, [archiveTransactions, protocolSourceIds, protocolSourcePaths]);
+  }, [archiveTransactions, entries, protocolSources]);
 
   const availableCurrencies = useMemo(() => [...new Set(allArchiveTransactions.map(transaction => transaction.currency))] as Currency[], [allArchiveTransactions]);
 

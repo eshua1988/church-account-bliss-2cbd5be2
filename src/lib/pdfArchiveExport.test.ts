@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { deduplicateArchiveExportEntries, type ArchiveExportEntry } from './pdfArchiveExport.ts';
+import { deduplicateArchiveExportEntries, selectProtocolArchiveEntries, type ArchiveExportEntry } from './pdfArchiveExport.ts';
 
 const entry = (id: string, pdf: string, source: string, amount: number, currency = 'PLN'): ArchiveExportEntry => ({
   id, source_pdf_path: pdf, source_notification_id: source, amount, currency,
@@ -20,4 +20,36 @@ it('removes recovered copies but preserves different receipts, files and intenti
   assert.equal(result.filter(item => item.source_pdf_path === 'pdf1' && item.amount === 100).length, 2);
   assert.ok(result.some(item => item.currency === 'USD'));
   assert.ok(result.some(item => item.source_pdf_path === 'pdf2'));
+});
+
+it('counts four recovered copies of one protocol once while retaining payments on different dates', () => {
+  const first = entry('a', 'protocol', 'original-1', 5000);
+  const copies = [
+    first,
+    { ...first, id: 'b', source_notification_id: 'original-2' },
+    { ...first, id: 'c', source_notification_id: 'restored' },
+    { ...first, id: 'd', source_notification_id: 'restored' },
+    { ...first, id: 'e', source_notification_id: 'next-payment', document_date: '2026-02-01' },
+  ];
+  const result = deduplicateArchiveExportEntries(copies);
+  assert.equal(result.length, 2);
+  assert.equal(result.reduce((sum, item) => sum + Number(item.amount), 0), 10000);
+});
+
+it('uses the exact reminder entry even if stale PDF copies have different amounts', () => {
+  const current = entry('actual', 'protocol', 'original', 5000);
+  const stale = entry('copy', 'protocol', 'recovered', 4000);
+  const other = entry('separate', 'other-pdf', 'other', 1000);
+  const result = selectProtocolArchiveEntries([stale, current, other], [
+    { id: 'actual', path: 'protocol' },
+    { id: 'separate', path: 'other-pdf' },
+  ]);
+  assert.deepEqual(result.map(item => item.id), ['actual', 'separate']);
+  assert.equal(result.reduce((sum, item) => sum + Number(item.amount), 0), 6000);
+});
+
+it('falls back to deduplicated PDF entries when the original reminder entry is missing', () => {
+  const original = entry('a', 'protocol', 'first', 5000);
+  const recovered = entry('b', 'protocol', 'restored', 5000);
+  assert.equal(selectProtocolArchiveEntries([original, recovered], [{ id: 'missing', path: 'protocol' }]).length, 1);
 });

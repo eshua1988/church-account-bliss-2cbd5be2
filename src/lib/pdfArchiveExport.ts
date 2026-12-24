@@ -39,3 +39,20 @@ export const deduplicateArchiveExportEntries = <T extends ArchiveExportEntry>(en
     [...sources.values()].sort((a, b) => a.length - b.length)[0],
   )];
 };
+
+export const selectProtocolArchiveEntries = <T extends ArchiveExportEntry>(
+  entries: T[], sources: Array<{ id: string; path: string }>,
+): T[] => {
+  const selected = new Map<string, T>();
+  for (const source of sources) {
+    const exactEntry = source.id && entries.find(entry => entry.id === source.id);
+    if (exactEntry) {
+      // The reminder updates this exact entry as payments accumulate.
+      selected.set(exactEntry.id, exactEntry);
+    } else if (source.path) {
+      deduplicateArchiveExportEntries(entries.filter(entry => entry.source_pdf_path === source.path))
+        .forEach(entry => selected.set(entry.id, entry));
+    }
+  }
+  return [...selected.values()];
+};
