@@ -285,8 +285,8 @@ const PublicAnalytics = () => {
               <strong>{row.name} <span className="text-muted-foreground">({row.currency})</span></strong>
               <span className="text-green-500">Доход: {money(row.income)} {row.currency}</span>
               <span className="text-red-500">Расход: {money(row.expense)} {row.currency}</span>
-              <div>{rowPlans.length ? rowPlans.map(plan => <p key={plan.year}>План на {plan.year}: {money(plan.planned_amount)} {plan.currency}</p>) : <span className="text-muted-foreground">План на год: —</span>}</div>
-              <div>{rowPlans.length ? rowPlans.map(plan => { const remaining = number(plan.planned_amount) - number(plan.annual_expense); return <p key={plan.year} className={remaining < 0 ? 'text-red-500' : 'text-green-500'}>Остаток {plan.year}: {money(remaining)} {plan.currency}</p>; }) : <span className="text-muted-foreground">Остаток: —</span>}</div>
+              <div>{rowPlans.length ? rowPlans.map(plan => <p key={plan.year}>План: {money(plan.planned_amount)} {plan.currency}</p>) : <span className="text-muted-foreground">План: —</span>}</div>
+              <div>{rowPlans.length ? rowPlans.map(plan => { const remaining = number(plan.planned_amount) - number(plan.annual_expense); return <p key={plan.year} className={remaining < 0 ? 'text-red-500' : 'text-green-500'}>Остаток: {money(remaining)} {plan.currency}</p>; }) : <span className="text-muted-foreground">Остаток: —</span>}</div>
             </div>;
           })}
           {plans.length > 0 && <p className="text-xs text-muted-foreground">Остаток плана рассчитан по расходам за весь указанный год в выбранном источнике. Доход и расход выше показаны за выбранный период.</p>}
