@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { pdfYearLayouts } from "./pdfYearLayout.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -547,7 +548,9 @@ serve(async (req) => {
           .filter((currency): currency is string => Boolean(currency))
           .map(normaliseCurrency),
       ])].sort(currencySort);
-      const departments = [...new Set(sourceRows.map(row => String(row[2] || "").trim()).filter(Boolean))];
+      const yearLayouts = pdfYearLayouts(sourceRows);
+      const newestDepartments = yearLayouts.values().next().value || [];
+      const departmentWidth = Math.max(0, ...[...yearLayouts.values()].map(layout => layout.length));
       const currencyColumns = currencies.flatMap(currency => currency === "PLN"
         ? [{ currency, type: "income" as const, header: `Доход ${currency}` }]
         : [
@@ -556,7 +559,7 @@ serve(async (req) => {
           ]);
       const currencyColumn = new Map(currencyColumns.map((column, index) => [`${column.type}:${column.currency}`, index + 1]));
       const departmentStart = currencyColumns.length + 1;
-      const headersRow = ["Дата", ...currencyColumns.map(column => column.header), ...departments];
+      const headersRow = ["Дата", ...currencyColumns.map(column => column.header), ...Array.from({ length: departmentWidth }, (_, index) => newestDepartments[index] || '')];
       type ArchiveRow = { cells: Array<string | number>; notes: Array<{ col: number; text: string }>; currencies: Array<{ col: number; currency: string }> };
       type SourceArchiveRow = { date: string; income: SheetCurrency | null; expense: SheetCurrency | null; targetColumn: number; basis: string; issuedTo: string };
       const byMonth = new Map<string, SourceArchiveRow[]>();
@@ -569,7 +572,7 @@ serve(async (req) => {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
         const income = parseSheetCurrency(row[1]);
         const expense = parseSheetCurrency(row[3]);
-        const departmentIndex = departments.indexOf(String(row[2] || "").trim());
+        const departmentIndex = (yearLayouts.get(date.slice(0, 4)) || []).indexOf(String(row[2] || "").trim());
         const incomeCurrency = normaliseCurrency(income?.currency || "");
         const expenseCurrency = normaliseCurrency(expense?.currency || "");
         const targetColumn = income
@@ -597,13 +600,28 @@ serve(async (req) => {
       const archiveRows: ArchiveRow[] = [];
       const monthSeparatorRowIndexes: number[] = [];
       const makeRow = (date = ""): ArchiveRow => ({
-        cells: [date, ...new Array(currencyColumns.length + departments.length).fill("")],
+        cells: [date, ...new Array(currencyColumns.length + departmentWidth).fill("")],
         notes: [],
         currencies: [],
       });
 
+      let precedingYear = '';
+      let precedingDepartments: string[] = [];
       [...byMonth.keys()].sort((left, right) => right.localeCompare(left)).forEach((month, monthIndex) => {
         if (monthIndex > 0) monthSeparatorRowIndexes.push(archiveRows.length + 1);
+        const year = month.slice(0, 4);
+        const yearDepartments = yearLayouts.get(year) || [];
+        if (precedingYear && year !== precedingYear) {
+          const yearHeader = makeRow(year);
+          for (let index = 0; index < departmentWidth; index++) {
+            if ((yearDepartments[index] || '') !== (precedingDepartments[index] || '')) {
+              yearHeader.cells[departmentStart + index] = yearDepartments[index] || '—';
+            }
+          }
+          archiveRows.push(yearHeader);
+        }
+        precedingYear = year;
+        precedingDepartments = yearDepartments;
         const monthRows = byMonth.get(month) || [];
         const incomeRows = monthRows.filter(row => Boolean(row.income)).sort((left, right) => right.date.localeCompare(left.date));
         const expenseRows = monthRows.filter(row => !row.income && Boolean(row.expense)).sort((left, right) => right.date.localeCompare(left.date));
