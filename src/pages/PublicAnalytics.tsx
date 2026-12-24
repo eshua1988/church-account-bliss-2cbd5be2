@@ -21,11 +21,13 @@ interface CurrencyTotal { type: 'income' | 'expense'; currency: string; amount: 
 interface DepartmentTotal { department_name: string; currency: string; income: number; expense: number }
 interface CategoryTotal { category_name: string; currency: string; income: number; expense: number; income_count: number; expense_count: number }
 interface DailyTotal { date: string; currency: string; income: number; expense: number; income_count: number; expense_count: number }
+interface DepartmentPlan { department_name: string; year: number; currency: string; planned_amount: number; annual_expense: number }
 interface Summary {
   currencyTotals: CurrencyTotal[];
   departmentTotals: DepartmentTotal[];
   categoryTotals: CategoryTotal[];
   dailyTotals: DailyTotal[];
+  departmentPlans?: DepartmentPlan[];
   notificationTotals: { income: number; expense: number };
 }
 interface Response { valid: boolean; analytics?: Summary }
@@ -72,7 +74,7 @@ const PublicAnalytics = () => {
     const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const fromDate = customDateRange.from ? dateKey(customDateRange.from) : '1900-01-01';
     const toDate = customDateRange.to ? dateKey(customDateRange.to) : undefined;
-    const cacheKey = `public-analytics-v2:${token}:${analyticsSource}:${fromDate}:${toDate || ''}`;
+    const cacheKey = `public-analytics-v3:${token}:${analyticsSource}:${fromDate}:${toDate || ''}`;
     const cached = readPublicLinkCache<Response>(cacheKey);
     if (cached) {
       setData(cached);
@@ -83,13 +85,13 @@ const PublicAnalytics = () => {
       body: { token, action: 'analytics', fromDate, toDate, analyticsSource },
     }).then(({ data }) => {
       const response = data || { valid: false };
-      if (response.valid) writePublicLinkCache(cacheKey, response, 5 * 60 * 1000);
+      if (response.valid) writePublicLinkCache(cacheKey, response, 30 * 1000);
       setData(response);
     });
   }, [token, analyticsSource, customDateRange.from, customDateRange.to]);
 
   const summary = data?.analytics;
-  const currencies = useMemo(() => Array.from(new Set(summary?.currencyTotals.map(row => row.currency) || [])), [summary]);
+  const currencies = useMemo(() => Array.from(new Set([...(summary?.currencyTotals.map(row => row.currency) || []), ...(summary?.departmentPlans?.map(row => row.currency) || [])])), [summary]);
   useEffect(() => {
     if (currency && currencies.length && !currencies.includes(currency)) setCurrency('');
   }, [currencies, currency]);
@@ -113,6 +115,14 @@ const PublicAnalytics = () => {
     }, {}))
     .filter(row => row.income > 0 || row.expense > 0)
     .sort((a, b) => b.income + b.expense - a.income - a.expense);
+  const normalizeDepartment = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+  const plans = showExpense ? (summary.departmentPlans || []).filter(plan => isSelectedCurrency(plan.currency)) : [];
+  const departmentRows = [...departments];
+  for (const plan of plans) {
+    if (!departmentRows.some(row => row.currency === plan.currency && normalizeDepartment(row.name) === normalizeDepartment(plan.department_name))) {
+      departmentRows.push({ name: plan.department_name, currency: plan.currency, income: 0, expense: 0 });
+    }
+  }
   const categories = Object.values((summary.categoryTotals || [])
     .filter(row => isSelectedCurrency(row.currency))
     .reduce<Record<string, { name: string; currency: string; income: number; expense: number; count: number }>>((result, row) => {
@@ -269,7 +279,17 @@ const PublicAnalytics = () => {
         </TableCard>}
 
         <Card><CardHeader><CardTitle className="flex gap-2"><Building2 />Аналитика по отделам</CardTitle></CardHeader><CardContent className="space-y-2">
-          {departments.map(row => <div key={`${row.currency}-${row.name}`} className="grid gap-2 rounded border p-3 sm:grid-cols-3"><strong>{row.name} <span className="text-muted-foreground">({row.currency})</span></strong><span className="text-green-500">Доход: {money(row.income)} {row.currency}</span><span className="text-red-500">Расход: {money(row.expense)} {row.currency}</span></div>)}
+          {departmentRows.map(row => {
+            const rowPlans = plans.filter(plan => plan.currency === row.currency && normalizeDepartment(plan.department_name) === normalizeDepartment(row.name));
+            return <div key={`${row.currency}-${row.name}`} className="grid gap-2 rounded border p-3 sm:grid-cols-2 lg:grid-cols-5">
+              <strong>{row.name} <span className="text-muted-foreground">({row.currency})</span></strong>
+              <span className="text-green-500">Доход: {money(row.income)} {row.currency}</span>
+              <span className="text-red-500">Расход: {money(row.expense)} {row.currency}</span>
+              <div>{rowPlans.length ? rowPlans.map(plan => <p key={plan.year}>План на {plan.year}: {money(plan.planned_amount)} {plan.currency}</p>) : <span className="text-muted-foreground">План на год: —</span>}</div>
+              <div>{rowPlans.length ? rowPlans.map(plan => { const remaining = number(plan.planned_amount) - number(plan.annual_expense); return <p key={plan.year} className={remaining < 0 ? 'text-red-500' : 'text-green-500'}>Остаток {plan.year}: {money(remaining)} {plan.currency}</p>; }) : <span className="text-muted-foreground">Остаток: —</span>}</div>
+            </div>;
+          })}
+          {plans.length > 0 && <p className="text-xs text-muted-foreground">Остаток плана рассчитан по расходам за весь указанный год в выбранном источнике. Доход и расход выше показаны за выбранный период.</p>}
         </CardContent></Card>
       </div>
     </main>

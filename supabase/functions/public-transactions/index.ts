@@ -798,7 +798,16 @@ Deno.serve(async (req) => {
           status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      return new Response(JSON.stringify({ valid: true, analytics }), {
+      const { data: plans, error: plansError } = await supabase.rpc('public_department_annual_plans', {
+        target_user_id: linkData.owner_user_id, from_date: fromDate, to_date: toDate,
+        analytics_source: ['all', 'bank', 'pdf'].includes(body.analyticsSource || '') ? body.analyticsSource : 'all',
+      });
+      if (plansError) {
+        return new Response(JSON.stringify({ valid: false, error: 'Failed to load annual department plans' }), {
+          status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ valid: true, analytics: { ...analytics, departmentPlans: plans || [] } }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
