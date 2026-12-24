@@ -647,14 +647,43 @@ serve(async (req) => {
       const archiveMeta = await archiveMetaResponse.json();
       const archiveSheet = configuredSheet(archiveMeta, range);
       if (typeof archiveSheet?.properties?.sheetId !== "number") return json({ error: "Archive sheet was not found for note cleanup" }, 500);
-      const archiveRangeParts = splitRangeParts(range, headersRow.length);
+      // The configured PDF ranges are owned by this export. Do not silently
+      // extend them into adjacent spreadsheet columns when the schema grows.
+      const archiveRangeParts = splitRangeParts(range, 0);
       if (!archiveRangeParts.length) return json({ error: "Invalid Google Sheets range" }, 400);
-      const protectedWrite = await writeIntoEmptyCells(base, headers, archiveSheet, archiveRangeParts, table, true);
+      if (archiveRangeParts.reduce((width, part) => width + part.columnCount, 0) < headersRow.length) {
+        return json({ error: "Диапазон PDF-экспорта слишком узкий для всех столбцов. Расширьте диапазон в настройках." }, 400);
+      }
       const bounds = rangeBounds(archiveSheet.properties.sheetId, archiveRangeParts[0].range, archiveSheet);
       const physicalColumn = (logicalColumn: number) => {
         const part = archiveRangeParts.find(candidate => logicalColumn >= candidate.valueOffset && logicalColumn < candidate.valueOffset + candidate.columnCount);
         return part ? part.startColumnIndex + logicalColumn - part.valueOffset : 0;
       };
+
+      if (archiveRangeParts.some(part => {
+        const partBounds = rangeBounds(archiveSheet.properties.sheetId, part.range, archiveSheet);
+        return table.length > partBounds.endRowIndex - partBounds.startRowIndex;
+      })) return json({ error: "Диапазон PDF-экспорта слишком короткий для всех строк. Расширьте диапазон в настройках." }, 400);
+
+      // One atomic batch replaces values and notes across the configured blocks.
+      // updateCells clears old cells outside the supplied rows within each range.
+      const replacementRequests = archiveRangeParts.map(part => ({
+        updateCells: {
+          range: rangeBounds(archiveSheet.properties.sheetId, part.range, archiveSheet),
+          rows: table.map((row, rowIndex) => ({ values: Array.from({ length: part.columnCount }, (_, columnOffset) => {
+            const logicalColumn = part.valueOffset + columnOffset;
+            const value = row[logicalColumn];
+            const note = rowIndex > 0 ? archiveRows[rowIndex - 1]?.notes.find(item => item.col === logicalColumn)?.text : undefined;
+            return {
+              ...(value === '' || value == null ? {} : { userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: String(value) } }),
+              ...(note ? { note } : {}),
+            };
+          }) })),
+          fields: 'userEnteredValue,note',
+        },
+      }));
+      const replaceResponse = await fetch(`${base}:batchUpdate`, { method: 'POST', headers, body: JSON.stringify({ requests: replacementRequests }) });
+      if (!replaceResponse.ok) throw new Error((await replaceResponse.json()).error?.message || 'Google Sheets PDF export failed');
 
       // Remove separators left by a previous layout, then draw a thick line
       // before each new month. Dates remain only on income rows.
@@ -701,21 +730,6 @@ serve(async (req) => {
         if (!borderResponse.ok) return json({ error: "Google Sheets month separator formatting failed" }, 500);
       }
 
-      const noteRequests = archiveRows.flatMap((row, rowOffset) => row.notes
-        .filter(note => !protectedWrite.blocked.has(`${bounds.startRowIndex + rowOffset + 1}:${physicalColumn(note.col)}`))
-        .map(note => ({
-        repeatCell: {
-          range: { sheetId: archiveSheet.properties.sheetId, startRowIndex: bounds.startRowIndex + rowOffset + 1, endRowIndex: bounds.startRowIndex + rowOffset + 2, startColumnIndex: physicalColumn(note.col), endColumnIndex: physicalColumn(note.col) + 1 },
-          cell: { note: note.text },
-          fields: "note",
-        },
-      })));
-      if (noteRequests.length) {
-        // The note is attached to the expense amount itself, so it remains
-        // visible through Google Sheets' "Insert note" interface.
-        const notesResponse = await fetch(`${base}:batchUpdate`, { method: "POST", headers, body: JSON.stringify({ requests: noteRequests }) });
-        if (!notesResponse.ok) return json({ error: (await notesResponse.json()).error?.message || "Google Sheets notes failed" }, 500);
-      }
       return json({ success: true });
     }
     return json({ error: "Unsupported action" }, 400);
