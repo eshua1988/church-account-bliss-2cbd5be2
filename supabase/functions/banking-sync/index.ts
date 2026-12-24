@@ -80,7 +80,7 @@ const loadDashboardSnapshot = async (db, userId, offset = 0, allTransactions = f
     transactionsQuery,
     totalsQuery,
     db.from('categories')
-      .select('id, user_id, name, type, sort_order, created_at')
+      .select('id, user_id, name, type, sort_order, created_at, planning_year, planned_amount')
       .eq('user_id', userId)
       .order('sort_order', { ascending: true }),
   ])
