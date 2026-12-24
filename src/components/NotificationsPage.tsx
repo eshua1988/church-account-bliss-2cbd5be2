@@ -24,6 +24,7 @@ import {
   getNotificationArchiveYear,
 } from '@/lib/archiveFolders';
 import { getArchivedNotifications } from '@/lib/notificationArchiveFilters';
+import { syncPdfArchiveExportsOnly } from '@/components/GoogleSheetsSync';
 
 const OTHER_DEPARTMENT_BY_TYPE = {
   income: 'Прочее (доход)',
@@ -1646,39 +1647,6 @@ export const NotificationsPage = () => {
 
     setSavingId(archiveTarget.id);
     try {
-      const values = validReceipts.map(receipt => {
-        const currency = String(receipt.currency || metadata.currency || 'PLN');
-        const rawDate = typeof receipt.date === 'string' ? receipt.date : metadata.date;
-        const documentDate = typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rawDate)
-          ? rawDate.slice(0, 10)
-          : format(new Date(archiveTarget.created_at), 'yyyy-MM-dd');
-        const amountWithCurrency = `${Number(receipt.amount)} ${currency}`;
-        const department = String(receipt.department_name || receipt.basis || metadata.department_name || 'Расход');
-        return [
-          documentDate,
-          archiveType === 'income' ? amountWithCurrency : '',
-          archiveType === 'expense' ? department : '',
-          archiveType === 'expense' ? amountWithCurrency : '',
-        ];
-      });
-
-      // Export first. If the separate archive sheet is not configured, keep the
-      // notification out of the archive so the user can correct the setting.
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Войдите в систему повторно');
-      const exportResponse = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/archive-pdf`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-        },
-        body: JSON.stringify({ values, access_token: session.access_token }),
-      });
-      const exportPayload = await exportResponse.json().catch(() => ({}));
-      if (!exportResponse.ok) {
-        throw new Error(exportPayload?.error || `Ошибка архива: HTTP ${exportResponse.status}`);
-      }
-
       // Save independent accounting rows. The original PDF and notification are
       // intentionally left untouched; the PDF archive reads these database rows.
       const archiveEntries = validReceipts.map((receipt, receiptIndex) => {
@@ -1716,13 +1684,22 @@ export const NotificationsPage = () => {
             archive_type: archiveType,
             archive_year: year,
             archived_at: archivedAt,
-            archived_sheet_exported_at: archivedAt,
           },
         })
         .eq('id', archiveTarget.id);
       if (error) throw error;
       setArchiveTarget(null);
       await refetchNotifications();
+      try {
+        await syncPdfArchiveExportsOnly();
+      } catch (exportError) {
+        toast({
+          title: 'PDF добавлен в архив, но таблица не обновлена',
+          description: exportError instanceof Error ? exportError.message : String(exportError),
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Добавлено в архив',
         description: `${year} ${archiveType === 'income' ? 'доход' : 'расход'}`,

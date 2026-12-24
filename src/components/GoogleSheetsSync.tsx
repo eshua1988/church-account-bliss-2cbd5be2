@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { deduplicateArchiveExportEntries, type ArchiveExportEntry } from '@/lib/pdfArchiveExport';
 
 const DEFAULT_SHEET_RANGE = "A:Z";
 
@@ -71,17 +72,7 @@ const isInExportPeriod = (date: Date | string, target?: SheetExport) => {
 
 type ExportSyncTransaction = Pick<Transaction, 'id' | 'amount' | 'currency' | 'type' | 'category' | 'departmentName' | 'date' | 'createdAt'>;
 type ExportSyncCategory = { id: string; name: string; type: string; sortOrder?: number };
-type PdfArchiveExportEntry = {
-  id: string;
-  type: 'income' | 'expense';
-  amount: number | string;
-  currency: string;
-  department_name: string | null;
-  basis: string | null;
-  issued_to: string | null;
-  document_date: string;
-  source_notification_id?: string | null;
-};
+type PdfArchiveExportEntry = ArchiveExportEntry;
 
 type LegacyPdfNotification = {
   id: string;
@@ -129,7 +120,7 @@ const recoverLegacyPdfArchiveEntries = async (userId: string) => {
 
   const rows = ((data || []) as LegacyPdfNotification[]).flatMap(notification => {
     const metadata = notification.metadata || {};
-    if (!metadata.archived_at || metadata.archive_entry_deleted) return [];
+    if (!metadata.archived_at || metadata.archive_entry_deleted || metadata.recovered_source === 'archive') return [];
     const deletedReceiptIndexes = new Set(
       Array.isArray(metadata.deleted_archive_receipt_indices)
         ? metadata.deleted_archive_receipt_indices.map(Number).filter(Number.isInteger)
@@ -287,7 +278,7 @@ const buildTransactionExportValues = (
 // pdf_archive_entries, so never rebuild this export from only the notification
 // header metadata (which contains just the first receipt for compatibility).
 export const buildPdfArchiveExportRows = (entries: PdfArchiveExportEntry[], target?: SheetExport) =>
-  entries
+  deduplicateArchiveExportEntries(entries)
     .filter(entry => Number.isFinite(Number(entry.amount)) && isInExportPeriod(entry.document_date, target))
     .sort((left, right) => right.document_date.localeCompare(left.document_date))
     .map(entry => {
@@ -313,7 +304,7 @@ export const syncPdfArchiveExportsOnly = async () => {
       .eq('user_id', session.user.id)
       .eq('export_type', 'pdf'),
     (supabase as any).from('pdf_archive_entries')
-      .select('id, type, amount, currency, department_name, basis, issued_to, document_date')
+      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
       .eq('user_id', session.user.id),
   ]);
   if (targetsError) throw targetsError;
@@ -363,7 +354,7 @@ export const syncAllConfiguredGoogleSheetExports = async (
       .eq('user_id', session.user.id),
     getAllTransactions ? getAllTransactions() : Promise.resolve(transactions as Transaction[]),
     (supabase as any).from('pdf_archive_entries')
-      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id')
+      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
       .eq('user_id', session.user.id),
   ]);
   if (targetsError) throw targetsError;
@@ -666,7 +657,7 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, expenseCate
 
       const { data: archiveEntries, error } = await (supabase as any)
         .from('pdf_archive_entries')
-        .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id')
+        .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
         .eq('user_id', user.id);
       if (error) throw error;
 

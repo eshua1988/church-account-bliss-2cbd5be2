@@ -306,6 +306,7 @@ const writeIntoEmptyCells = async (
   sheet: GoogleSheet,
   parts: RangePart[],
   table: unknown[][],
+  rejectConflicts = false,
 ): Promise<ProtectedWrite> => {
   await clearEmptyPurpleCells(base, headers, sheet, parts);
   const ranges = parts.map(part => `ranges=${encodeURIComponent(part.range)}`).join("&");
@@ -331,7 +332,20 @@ const writeIntoEmptyCells = async (
       }
       conflicts.push({ row: rowIndex, column: columnIndex });
     }));
+    if (rejectConflicts) {
+      // Old rows and removed departments must not remain beside a shorter new
+      // export: they would silently look like extra transactions. Preserve
+      // them and report a conflict instead of deleting the user's cells.
+      existingRows.forEach((row, rowOffset) => row.forEach((existing, columnOffset) => {
+        if (textValue(existing) === '' || textValue(partValues[rowOffset]?.[columnOffset]) !== '') return;
+        conflicts.push({ row: bounds.startRowIndex + rowOffset, column: part.startColumnIndex + columnOffset });
+      }));
+    }
   });
+
+  if (rejectConflicts && conflicts.length > 0) {
+    throw new Error(`PDF-экспорт остановлен: в диапазоне таблицы обнаружены несовпадающие заполненные ячейки (${conflicts.length}). Выберите пустой лист или диапазон, чтобы не смешать старые и новые данные.`);
+  }
 
   for (let index = 0; index < writes.length; index += 500) {
     const response = await fetch(`${base}/values:batchUpdate`, {
@@ -635,7 +649,7 @@ serve(async (req) => {
       if (typeof archiveSheet?.properties?.sheetId !== "number") return json({ error: "Archive sheet was not found for note cleanup" }, 500);
       const archiveRangeParts = splitRangeParts(range, headersRow.length);
       if (!archiveRangeParts.length) return json({ error: "Invalid Google Sheets range" }, 400);
-      const protectedWrite = await writeIntoEmptyCells(base, headers, archiveSheet, archiveRangeParts, table);
+      const protectedWrite = await writeIntoEmptyCells(base, headers, archiveSheet, archiveRangeParts, table, true);
       const bounds = rangeBounds(archiveSheet.properties.sheetId, archiveRangeParts[0].range, archiveSheet);
       const physicalColumn = (logicalColumn: number) => {
         const part = archiveRangeParts.find(candidate => logicalColumn >= candidate.valueOffset && logicalColumn < candidate.valueOffset + candidate.columnCount);
