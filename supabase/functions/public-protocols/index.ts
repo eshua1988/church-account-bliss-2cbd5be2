@@ -201,11 +201,6 @@ Deno.serve(async (request) => {
       }).select().single();
       if (documentError) throw documentError;
 
-      const { data: existingNotifications } = await supabase.from('notifications').select('id').eq('user_id', link.owner_user_id).neq('type', 'push_subscription').order('created_at', { ascending: true });
-      if (existingNotifications && existingNotifications.length >= 25) {
-        const ids = existingNotifications.slice(0, existingNotifications.length - 24).map(item => item.id);
-        if (ids.length) await supabase.from('notifications').delete().in('id', ids);
-      }
       const { error: notificationError } = await supabase.from('notifications').insert({
         user_id: link.owner_user_id,
         title: 'Новый расходный ордер',

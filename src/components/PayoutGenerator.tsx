@@ -555,24 +555,6 @@ export const PayoutGenerator = () => {
           const storagePath = `${user.id}/${folderKey}/${pdfResult.fileName}`;
           const pdfBytes = new Uint8Array(await pdfResult.pdfBlob.arrayBuffer());
 
-          // Enforce max 25 files: list subfolders, delete oldest files
-          const { data: folders } = await supabase.storage
-            .from('documents')
-            .list(user.id, { sortBy: { column: 'created_at', order: 'asc' } });
-
-          if (folders && folders.length >= 25) {
-            const foldersToDelete = folders.slice(0, folders.length - 24);
-            for (const folder of foldersToDelete) {
-              const { data: files } = await supabase.storage
-                .from('documents')
-                .list(`${user.id}/${folder.name}`);
-              if (files && files.length > 0) {
-                const filePaths = files.map(f => `${user.id}/${folder.name}/${f.name}`);
-                await supabase.storage.from('documents').remove(filePaths);
-              }
-            }
-          }
-
           const { error: uploadError } = await supabase.storage
             .from('documents')
             .upload(storagePath, pdfBytes, { contentType: 'application/pdf', upsert: true });
@@ -589,21 +571,6 @@ export const PayoutGenerator = () => {
 
       // 3. Create notification (without transaction_id — добавить в транзакцию можно вручную через уведомление)
       try {
-        // Enforce max 25 notifications: delete oldest beyond limit
-        const { data: existingNotifs } = await supabase
-          .from('notifications')
-          .select('id, created_at')
-          .eq('user_id', user.id)
-          .neq('type', 'push_subscription')
-          .order('created_at', { ascending: true });
-
-        if (existingNotifs && existingNotifs.length >= 25) {
-          const toDeleteIds = existingNotifs.slice(0, existingNotifs.length - 24).map(n => n.id);
-          if (toDeleteIds.length > 0) {
-            await supabase.from('notifications').delete().in('id', toDeleteIds);
-          }
-        }
-
         const notifMeta: Record<string, any> = {
           amount: parseFloat(formData.amount),
           currency: formData.currency,
