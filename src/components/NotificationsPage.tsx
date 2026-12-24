@@ -793,31 +793,38 @@ export const NotificationsPage = () => {
       if (archiveError) throw archiveError;
       if (existingError) throw existingError;
 
-      // Rebuild only the recovery cards produced from the archive.  Original
-      // notifications are intentionally left untouched, including their
-      // metadata and read state.
-      const replacedRecoveryIds = (existing || [])
-        .filter(({ metadata }) => {
-          const value = metadata as Record<string, unknown> | null;
-          return value?.recovered_source === 'archive' && Boolean(value?.recovered_at);
-        })
-        .map(({ id }) => id);
-      const originalNotifications = (existing || []).filter(({ metadata }) => {
-        const value = metadata as Record<string, unknown> | null;
-        return !(value?.recovered_source === 'archive' && Boolean(value?.recovered_at));
-      });
-      const knownPaths = new Set(originalNotifications.flatMap(({ metadata }) => {
+      const knownPaths = new Set((existing || []).flatMap(({ metadata }) => {
         const value = metadata as Record<string, unknown> | null;
         return [value?.pdf_path, value?.source_pdf_path].filter((path): path is string => typeof path === 'string');
       }));
       const byPath = new Map<string, any[]>();
       for (const entry of archiveEntries || []) {
         const path = String(entry.source_pdf_path || '');
-        if (!path || knownPaths.has(path)) continue;
+        if (!path) continue;
         byPath.set(path, [...(byPath.get(path) || []), entry]);
       }
 
-      const recovered = [...byPath.entries()].map(([pdfPath, entries]) => {
+      // Older recovery versions omitted archive metadata. Repair those cards
+      // in place, preserving their IDs, read state, and other metadata.
+      let repaired = 0;
+      for (const notification of existing || []) {
+        const metadata = notification.metadata as Record<string, unknown> | null;
+        if (metadata?.recovered_source !== 'archive' || metadata.archived_at) continue;
+        const entries = byPath.get(String(metadata.pdf_path || ''));
+        if (!entries?.length) continue;
+        const archive = entries[0];
+        const documentDate = String(archive.document_date || '');
+        const { error } = await supabase.from('notifications').update({ metadata: {
+          ...metadata,
+          archived_at: String(metadata.recovered_at || new Date().toISOString()),
+          archive_type: archive.type === 'income' ? 'income' : 'expense',
+          archive_year: /^\d{4}-/.test(documentDate) ? Number(documentDate.slice(0, 4)) : new Date().getFullYear(),
+        } as any }).eq('id', notification.id).eq('user_id', userId);
+        if (error) throw error;
+        repaired++;
+      }
+
+      const recovered = [...byPath.entries()].filter(([pdfPath]) => !knownPaths.has(pdfPath)).map(([pdfPath, entries]) => {
         const archive = entries[0];
         const receipts = entries.map(entry => ({
           amount: entry.amount,
@@ -845,6 +852,9 @@ export const NotificationsPage = () => {
             images_skipped: true,
             recovered_at: new Date().toISOString(),
             recovered_source: 'archive',
+            archived_at: new Date().toISOString(),
+            archive_type: archive.type === 'income' ? 'income' : 'expense',
+            archive_year: /^\d{4}-/.test(String(archive.document_date || '')) ? Number(String(archive.document_date).slice(0, 4)) : new Date().getFullYear(),
             amount: archive.amount,
             currency: archive.currency,
             department_name: archive.department_name,
@@ -860,15 +870,11 @@ export const NotificationsPage = () => {
         const { error } = await supabase.from('notifications').insert(recovered.slice(offset, offset + 250) as any);
         if (error) throw error;
       }
-      if (replacedRecoveryIds.length > 0) {
-        const { error } = await supabase.from('notifications').delete().in('id', replacedRecoveryIds);
-        if (error) throw error;
-      }
       await refetchNotifications();
       toast({
-        title: recovered.length ? 'PDF-уведомления восстановлены' : 'Новых PDF для восстановления нет',
-        description: recovered.length
-          ? `Восстановлено записей: ${recovered.length}. Они помечены как непрочитанные.`
+        title: recovered.length || repaired ? 'PDF-уведомления восстановлены' : 'Новых PDF для восстановления нет',
+        description: recovered.length || repaired
+          ? `Добавлено уведомлений: ${recovered.length}; возвращено в архив: ${repaired}.`
           : 'Все архивные PDF уже имеют уведомления.',
       });
     } catch (error) {
