@@ -72,7 +72,7 @@ const PublicAnalytics = () => {
     const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const fromDate = customDateRange.from ? dateKey(customDateRange.from) : '1900-01-01';
     const toDate = customDateRange.to ? dateKey(customDateRange.to) : undefined;
-    const cacheKey = `public-analytics:${token}:${analyticsSource}:${fromDate}:${toDate || ''}`;
+    const cacheKey = `public-analytics-v2:${token}:${analyticsSource}:${fromDate}:${toDate || ''}`;
     const cached = readPublicLinkCache<Response>(cacheKey);
     if (cached) {
       setData(cached);
