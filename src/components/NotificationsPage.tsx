@@ -694,7 +694,6 @@ export const NotificationsPage = () => {
   const drawingCashierSignature = useRef(false);
   const [downloadingArchive, setDownloadingArchive] = useState<string | null>(null);
   const [expandedArchiveGroups, setExpandedArchiveGroups] = useState<Set<string>>(new Set());
-  const hasInitializedArchiveGroups = useRef(false);
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<Set<string>>(new Set());
   const [selectedNotificationIds, setSelectedNotificationIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
@@ -1940,16 +1939,6 @@ export const NotificationsPage = () => {
     (groups[key] ||= []).push(notification);
     return groups;
   }, {});
-  const archiveGroupKeys = Object.keys(archiveGroups);
-
-  // Archive documents are present even when their folders are collapsed. Open
-  // the available folders on entry so they are immediately visible instead of
-  // looking as if the archive disappeared.
-  useEffect(() => {
-    if (hasInitializedArchiveGroups.current || archiveGroupKeys.length === 0) return;
-    hasInitializedArchiveGroups.current = true;
-    setExpandedArchiveGroups(new Set(archiveGroupKeys));
-  }, [archiveGroupKeys.join('|')]);
 
   const downloadArchive = async (key: string, items: Notification[]) => {
     setDownloadingArchive(key);
