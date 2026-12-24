@@ -75,22 +75,11 @@ const mapWithConcurrency = async <T, R>(items: T[], limit: number, worker: (item
   return results;
 };
 
-const withTimeout = async <T,>(task: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      task,
-      new Promise<T>((_, reject) => { timeout = setTimeout(() => reject(new Error(message)), timeoutMs); }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
-};
-
 export const syncNotificationArchivesToCloud = async (
   notifications: Notification[],
   connectionId?: string,
   signal?: AbortSignal,
+  onProgress?: (message: string) => void,
 ) => {
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException('Синхронизация отменена', 'AbortError');
@@ -144,12 +133,17 @@ export const syncNotificationArchivesToCloud = async (
     const folder = zip.folder(year);
     if (!folder) continue;
 
+    let completedDownloads = 0;
+    onProgress?.(`${year}: загрузка PDF 0 из ${items.length}`);
     const downloads = await mapWithConcurrency(items, 2, async notification => {
       try {
-        return await withTimeout(getPdfBlob(notification, signal), 45_000, `Превышено время загрузки PDF: ${notification.id}`);
+        return await getPdfBlob(notification, signal);
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
         return null;
+      } finally {
+        completedDownloads++;
+        onProgress?.(`${year}: загрузка PDF ${completedDownloads} из ${items.length}`);
       }
     }, signal);
     throwIfAborted();
@@ -165,6 +159,7 @@ export const syncNotificationArchivesToCloud = async (
       monthFolder?.file(`${notification.id.slice(0, 8)}-${pdf.name}`, pdf.blob);
     }
 
+    onProgress?.(`${year}: создание ZIP`);
     const archive = await zip.generateAsync({
       type: 'blob',
       compression: 'DEFLATE',
@@ -173,11 +168,10 @@ export const syncNotificationArchivesToCloud = async (
     throwIfAborted();
     const fileName = `${year}.zip`;
 
-    const uploadResults = await Promise.allSettled(connections.map(connection => withTimeout(
-      uploadCloudArchive(connection, fileName, archive),
-      90_000,
-      `${connection.name}: превышено время загрузки архива`,
-    )));
+    onProgress?.(`${year}: загрузка ZIP в облако`);
+    const uploadResults = await Promise.allSettled(connections.map(connection =>
+      uploadCloudArchive(connection, fileName, archive, signal),
+    ));
     uploadResults.forEach((result, index) => {
       const connection = connections[index];
       if (result.status === 'fulfilled') {

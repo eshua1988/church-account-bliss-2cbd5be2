@@ -432,10 +432,9 @@ const Index = () => {
       });
       const cloudTask = (async () => {
         updateLiveItem({ id: 'cloud', title: 'Облачные PDF-архивы', status: 'running', details: ['Синхронизация выполняется'] });
-        return await Promise.race([
-          syncNotificationArchivesToCloud(notifications, undefined, signal),
-          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Превышено время ожидания облачной синхронизации')), 120_000)),
-        ]);
+        return await syncNotificationArchivesToCloud(notifications, undefined, signal, (progress) => {
+          updateLiveItem({ id: 'cloud', title: 'Облачные PDF-архивы', status: 'running', details: [progress] });
+        });
       })();
       const [configuredExports, bank, cloud] = await Promise.allSettled([
         configuredExportsTask,

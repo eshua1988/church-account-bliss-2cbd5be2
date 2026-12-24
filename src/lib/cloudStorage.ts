@@ -118,7 +118,7 @@ const getGoogleFolderId = (connection: CloudConnection) => {
 const getOneDriveShareId = (url: string) =>
   `u!${btoa(unescape(encodeURIComponent(url))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
 
-const uploadGoogleDrive = async (connection: CloudConnection, fileName: string, blob: Blob) => {
+const uploadGoogleDrive = async (connection: CloudConnection, fileName: string, blob: Blob, signal?: AbortSignal) => {
   const token = connection.accessToken?.trim();
   if (!token) throw new Error('Не указан Google Drive access token');
   const folderId = getGoogleFolderId(connection);
@@ -127,6 +127,7 @@ const uploadGoogleDrive = async (connection: CloudConnection, fileName: string, 
   const query = encodeURIComponent(`name='${escapedName}' and trashed=false${folderQuery}`);
   const list = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id)`, {
     headers: { Authorization: `Bearer ${token}` },
+    signal,
   });
   if (!list.ok) {
     if (list.status === 401) {
@@ -141,6 +142,7 @@ const uploadGoogleDrive = async (connection: CloudConnection, fileName: string, 
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/zip' },
       body: blob,
+      signal,
     });
     if (!update.ok) throw new Error(`Google Drive: HTTP ${update.status}`);
     return;
@@ -162,11 +164,12 @@ const uploadGoogleDrive = async (connection: CloudConnection, fileName: string, 
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,
+    signal,
   });
   if (!create.ok) throw new Error(`Google Drive: HTTP ${create.status}`);
 };
 
-const uploadOneDrive = async (connection: CloudConnection, fileName: string, blob: Blob) => {
+const uploadOneDrive = async (connection: CloudConnection, fileName: string, blob: Blob, signal?: AbortSignal) => {
   if (!connection.accessToken?.trim()) throw new Error('Не указан OneDrive access token');
   const sharedUrl = connection.folderUrl?.trim();
   const path = joinPath(connection.folderPath, fileName);
@@ -177,11 +180,12 @@ const uploadOneDrive = async (connection: CloudConnection, fileName: string, blo
     method: 'PUT',
     headers: { Authorization: `Bearer ${connection.accessToken}`, 'Content-Type': 'application/zip' },
     body: blob,
+    signal,
   });
   if (!response.ok) throw new Error(`OneDrive: HTTP ${response.status}`);
 };
 
-const uploadDropbox = async (connection: CloudConnection, fileName: string, blob: Blob) => {
+const uploadDropbox = async (connection: CloudConnection, fileName: string, blob: Blob, signal?: AbortSignal) => {
   if (!connection.accessToken?.trim()) throw new Error('Не указан Dropbox access token');
   const path = `/${joinPath(connection.folderPath, fileName)}`;
   const response = await fetch('https://content.dropboxapi.com/2/files/upload', {
@@ -192,11 +196,12 @@ const uploadDropbox = async (connection: CloudConnection, fileName: string, blob
       'Dropbox-API-Arg': JSON.stringify({ path, mode: 'overwrite', autorename: false, mute: true }),
     },
     body: blob,
+    signal,
   });
   if (!response.ok) throw new Error(`Dropbox: HTTP ${response.status}`);
 };
 
-const uploadWebDav = async (connection: CloudConnection, fileName: string, blob: Blob) => {
+const uploadWebDav = async (connection: CloudConnection, fileName: string, blob: Blob, signal?: AbortSignal) => {
   if (!connection.baseUrl?.trim()) throw new Error('Не указан WebDAV URL');
   const auth = btoa(`${connection.username || ''}:${connection.password || ''}`);
   const url = `${connection.baseUrl.replace(/\/+$/, '')}/${joinPath(connection.folderPath, fileName)}`;
@@ -204,6 +209,7 @@ const uploadWebDav = async (connection: CloudConnection, fileName: string, blob:
     method: 'PUT',
     headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/zip' },
     body: blob,
+    signal,
   });
   if (!response.ok) throw new Error(`WebDAV: HTTP ${response.status}`);
 };
@@ -212,9 +218,10 @@ export const uploadCloudArchive = async (
   connection: CloudConnection,
   fileName: string,
   blob: Blob,
+  signal?: AbortSignal,
 ) => {
-  if (connection.provider === 'google_drive') return uploadGoogleDrive(connection, fileName, blob);
-  if (connection.provider === 'onedrive') return uploadOneDrive(connection, fileName, blob);
-  if (connection.provider === 'dropbox') return uploadDropbox(connection, fileName, blob);
-  return uploadWebDav(connection, fileName, blob);
+  if (connection.provider === 'google_drive') return uploadGoogleDrive(connection, fileName, blob, signal);
+  if (connection.provider === 'onedrive') return uploadOneDrive(connection, fileName, blob, signal);
+  if (connection.provider === 'dropbox') return uploadDropbox(connection, fileName, blob, signal);
+  return uploadWebDav(connection, fileName, blob, signal);
 };
