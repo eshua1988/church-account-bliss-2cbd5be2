@@ -694,6 +694,7 @@ export const NotificationsPage = () => {
   const drawingCashierSignature = useRef(false);
   const [downloadingArchive, setDownloadingArchive] = useState<string | null>(null);
   const [expandedArchiveGroups, setExpandedArchiveGroups] = useState<Set<string>>(new Set());
+  const [expandedArchiveYears, setExpandedArchiveYears] = useState<Set<string>>(new Set());
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<Set<string>>(new Set());
   const [selectedNotificationIds, setSelectedNotificationIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
@@ -2287,9 +2288,23 @@ export const NotificationsPage = () => {
               <Button variant="ghost" size="sm" onClick={() => setSelectedArchiveIds(new Set())}>Снять выбор</Button>
             </div>
           )}
-          {activeTab === 'extension' && Object.entries(archiveGroups).map(([key, items]) => {
-            const [year, type] = key.split('-');
-            const label = `${year} ${type === 'income' ? 'доход' : 'расход'}`;
+          {activeTab === 'extension' && [...new Set(Object.keys(archiveGroups).map(key => key.split('-')[0]))].sort((a, b) => Number(b) - Number(a)).map(year => {
+            const yearExpanded = expandedArchiveYears.has(year);
+            const yearGroups = Object.entries(archiveGroups).filter(([key]) => key.startsWith(`${year}-`));
+            const yearCount = yearGroups.reduce((total, [, items]) => total + items.length, 0);
+            return <div key={year} className="rounded-xl border border-border bg-card p-4">
+              <button type="button" className="flex w-full items-center gap-3 text-left" aria-expanded={yearExpanded} onClick={() => setExpandedArchiveYears(previous => {
+                const next = new Set(previous);
+                if (next.has(year)) next.delete(year); else next.add(year);
+                return next;
+              })}>
+                <FolderArchive className="h-6 w-6 text-primary" />
+                <div className="flex-1"><p className="font-semibold">{year}</p><p className="text-xs text-muted-foreground">PDF-файлов: {yearCount}</p></div>
+                <ChevronDown className={cn('h-4 w-4 text-muted-foreground transition-transform', yearExpanded && 'rotate-180')} />
+              </button>
+              {yearExpanded && <div className="mt-4 space-y-3 border-t border-border pt-3">{yearGroups.map(([key, items]) => {
+            const [, type] = key.split('-');
+            const label = type === 'income' ? 'Доходы' : 'Расходы';
             const isExpanded = expandedArchiveGroups.has(key);
             return (
               <div key={key} className="rounded-xl border border-border bg-card p-4">
@@ -2395,6 +2410,8 @@ export const NotificationsPage = () => {
                 )}
               </div>
             );
+          })}</div>}
+            </div>;
           })}
           {visibleNotifications.map((notification) => (
             <NotificationCard
