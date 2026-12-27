@@ -144,9 +144,14 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
   // Exports must not be limited by the paged list shown in the interface.
   const getAllTransactions = useCallback(async (): Promise<Transaction[]> => {
     if (!session?.access_token) return [];
-    const data = await loadDashboardData(user?.id || session.user.id, session.access_token, { allTransactions: true, years: selectedYears });
-    return ((data.transactions || []) as DbTransaction[]).map(mapDbToTransaction);
-  }, [session, selectedYears]);
+    const all: Transaction[] = [];
+    for (let offset = 0; ; offset += 100) {
+      const data = await loadDashboardData(user?.id || session.user.id, session.access_token, { offset, years: [] });
+      const page = (data.transactions || []) as DbTransaction[];
+      all.push(...page.map(mapDbToTransaction));
+      if (page.length < 100) return all;
+    }
+  }, [session, user?.id]);
 
   // Realtime keeps active devices in sync. Poll only when its channel cannot
   // connect, rather than continually duplicating successful realtime traffic.
