@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { supabase } from '@/integrations/supabase/client';
 import { Notification } from '@/hooks/useNotifications';
+import { needsCloudArchiveSync } from '@/lib/archiveSyncState';
 import {
   CloudConnection,
   hasCloudCredentials,
@@ -80,11 +81,22 @@ export const syncNotificationArchivesToCloud = async (
   connectionId?: string,
   signal?: AbortSignal,
   onProgress?: (message: string) => void,
+  exportYear?: number,
 ) => {
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException('Синхронизация отменена', 'AbortError');
   };
   throwIfAborted();
+  const archived = notifications.filter(notification => {
+    if (!notification.metadata?.archived_at) return false;
+    return exportYear == null || getNotificationArchiveYear(notification) === exportYear;
+  });
+  if (archived.length === 0) {
+    return { uploaded: 0, archives: 0, skipped: true, errors: [] as string[], skipReason: 'В архиве нет PDF-файлов' };
+  }
+  if (!archived.some(needsCloudArchiveSync)) {
+    return { uploaded: 0, archives: 0, skipped: true, errors: [] as string[], skipReason: exportYear == null ? 'Новых архивных PDF-файлов нет' : `Нет новых архивных PDF-файлов за ${exportYear} год` };
+  }
   const storedConnections = loadCloudConnections();
   const candidateConnections = connectionId
     ? storedConnections.filter(connection => connection.id === connectionId)
@@ -115,9 +127,8 @@ export const syncNotificationArchivesToCloud = async (
   // A cloud archive is one ZIP per calendar year. Rebuild only years that have
   // new documents (or documents created by the former batch format), using all
   // documents of that year, then overwrite its ZIP with the same name.
-  const archived = notifications.filter(notification => notification.metadata?.archived_at);
   const yearsToRebuild = new Set(archived
-    .filter(notification => notification.metadata?.cloud_archive_format !== 'yearly-v1')
+    .filter(needsCloudArchiveSync)
     .map(notification => String(Number(notification.metadata?.archive_year) || getNotificationArchiveYear(notification))));
   const groups = archived.reduce<Record<string, Notification[]>>((result, notification) => {
     const year = Number(notification.metadata?.archive_year) || getNotificationArchiveYear(notification);
@@ -183,9 +194,14 @@ export const syncNotificationArchivesToCloud = async (
     throwIfAborted();
     if (uploadResults.every(result => result.status === 'fulfilled')) {
       const syncedAt = new Date().toISOString();
-      await Promise.all(items.map(notification => supabase.from('notifications').update({
-        metadata: { ...(notification.metadata || {}), cloud_archive_synced_at: syncedAt, cloud_archive_format: 'yearly-v1' },
-      }).eq('id', notification.id)));
+      const updates = await Promise.all(items.map(notification => (supabase as any).rpc('mark_pdf_cloud_synced', {
+        p_notification_id: notification.id, p_archived_at: String(notification.metadata?.archived_at || ''), p_synced_at: syncedAt,
+        p_pdf_path: String(notification.metadata?.pdf_path || ''),
+      })));
+      updates.forEach(({ data, error }) => {
+        if (error) errors.push(`Не удалось отметить файл как загруженный: ${error.message}`);
+        else if (!data) errors.push('Архивный файл изменился во время синхронизации; повторите её.');
+      });
     }
     processedArchives++;
   }

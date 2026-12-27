@@ -24,7 +24,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { supabase } from '@/integrations/supabase/client';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { syncNotificationArchivesToCloud } from '@/lib/cloudArchiveSync';
-import { Notification } from '@/hooks/useNotifications';
+import { loadArchivedNotificationsForSync } from '@/lib/archiveSyncNotifications';
+import { loadArchiveExportYear, normaliseArchiveExportYear, saveArchiveExportYear } from '@/lib/archiveExportYear';
 
 const HELP_CONTENT: Record<CloudProvider, { title: string; steps: string[] }> = {
   google_drive: {
@@ -93,6 +94,7 @@ export const CloudStorageSettings = () => {
   const [loadingConnections, setLoadingConnections] = useState(true);
   const [mobileEditingId, setMobileEditingId] = useState<string | null>(null);
   const [syncingConnectionId, setSyncingConnectionId] = useState<string | null>(null);
+  const [archiveExportYear, setArchiveExportYear] = useState(loadArchiveExportYear);
   const { toast } = useToast();
   const { user } = useAuth();
   const isMobile = useIsMobile();
@@ -130,6 +132,10 @@ export const CloudStorageSettings = () => {
           saveCloudConnections(merged);
           return merged;
         });
+      }
+      const savedExportYear = latestUser.user_metadata?.archive_export_year;
+      if (savedExportYear != null) {
+        setArchiveExportYear(saveArchiveExportYear(normaliseArchiveExportYear(savedExportYear)));
       }
       setLoadingConnections(false);
     };
@@ -223,6 +229,19 @@ export const CloudStorageSettings = () => {
     setMobileEditingId(null);
   };
 
+  const saveArchiveYear = async (value: string) => {
+    const year = saveArchiveExportYear(normaliseArchiveExportYear(value));
+    setArchiveExportYear(year);
+    if (user) {
+      const { error } = await supabase.auth.updateUser({ data: { archive_export_year: year } });
+      if (error) {
+        toast({ title: 'Не удалось сохранить год экспорта', description: error.message, variant: 'destructive' });
+        return;
+      }
+    }
+    toast({ title: 'Год ZIP-архива сохранён', description: `По умолчанию будет выгружаться архив за ${year} год.` });
+  };
+
   const remove = (id: string) => {
     const next = connections.filter(item => item.id !== id);
     setConnections(next);
@@ -287,20 +306,15 @@ export const CloudStorageSettings = () => {
       // The archive helper reads connection details from local storage. Keep it in
       // sync with fields that may have just been edited before the button click.
       saveCloudConnections(connections);
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('id, user_id, title, message, type, is_read, metadata, created_at')
-        .eq('user_id', user.id);
-      if (error) throw error;
-
-      const result = await syncNotificationArchivesToCloud((data || []) as Notification[], connection.id);
+      const archived = await loadArchivedNotificationsForSync(user.id);
+      const result = await syncNotificationArchivesToCloud(archived, connection.id, undefined, undefined, archiveExportYear);
       if (result.errors.length > 0) throw new Error(result.errors.join('\n'));
 
       toast({
-        title: result.uploaded > 0 ? 'ZIP-архивы синхронизированы' : 'ZIP-архивы не найдены',
+        title: result.uploaded > 0 ? 'ZIP-архивы синхронизированы' : 'Синхронизация пропущена',
         description: result.uploaded > 0
-          ? `Загружено файлов: ${result.uploaded}`
-          : 'В уведомлениях пока нет архивированных PDF-файлов.',
+          ? `Загружено ZIP-файлов за ${archiveExportYear} год: ${result.uploaded}`
+          : ('skipReason' in result ? result.skipReason : 'Нет подключённого облачного хранилища.'),
       });
     } catch (error) {
       toast({
@@ -321,6 +335,25 @@ export const CloudStorageSettings = () => {
 
   return (
     <div className="space-y-4">
+      <div className="rounded-xl border border-primary/25 bg-primary/5 p-4">
+        <label className="block space-y-2">
+          <span className="text-sm font-semibold">Год ZIP-архива</span>
+          <Select value={String(archiveExportYear)} onValueChange={(value) => void saveArchiveYear(value)}>
+            <SelectTrigger className="max-w-xs bg-background">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Array.from({ length: 16 }, (_, index) => new Date().getFullYear() - 10 + index).map(year => (
+                <SelectItem key={year} value={String(year)}>{year}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+        <p className="mt-2 text-xs text-muted-foreground">
+          По умолчанию ZIP скачивается за выбранный год. В новом году автоматически выбран текущий год, например 2027.
+        </p>
+      </div>
+
       <div className={`${isMobile && connections.length > 0 ? 'hidden' : 'flex'} flex-col gap-2 sm:flex-row`}>
         <Select value={newProvider} onValueChange={(value) => setNewProvider(value as CloudProvider)}>
           <SelectTrigger className="sm:max-w-xs">
