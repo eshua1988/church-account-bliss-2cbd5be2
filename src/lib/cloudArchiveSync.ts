@@ -89,7 +89,7 @@ export const syncNotificationArchivesToCloud = async (
   throwIfAborted();
   const archived = notifications.filter(notification => {
     if (!notification.metadata?.archived_at) return false;
-    return exportYear == null || getNotificationArchiveYear(notification) === exportYear;
+    return exportYear == null || (Number(notification.metadata?.archive_year) || getNotificationArchiveYear(notification)) === exportYear;
   });
   if (archived.length === 0) {
     return { uploaded: 0, archives: 0, skipped: true, errors: [] as string[], skipReason: 'В архиве нет PDF-файлов' };

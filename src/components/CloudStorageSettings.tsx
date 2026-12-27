@@ -26,6 +26,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { syncNotificationArchivesToCloud } from '@/lib/cloudArchiveSync';
 import { loadArchivedNotificationsForSync } from '@/lib/archiveSyncNotifications';
 import { loadArchiveExportYear, normaliseArchiveExportYear, saveArchiveExportYear } from '@/lib/archiveExportYear';
+import { getNotificationArchiveYear } from '@/lib/archiveFolders';
 
 const HELP_CONTENT: Record<CloudProvider, { title: string; steps: string[] }> = {
   google_drive: {
@@ -95,10 +96,33 @@ export const CloudStorageSettings = () => {
   const [mobileEditingId, setMobileEditingId] = useState<string | null>(null);
   const [syncingConnectionId, setSyncingConnectionId] = useState<string | null>(null);
   const [archiveExportYear, setArchiveExportYear] = useState(loadArchiveExportYear);
+  const [archiveYears, setArchiveYears] = useState<number[] | null>(null);
+  const [archiveYearsError, setArchiveYearsError] = useState(false);
   const { toast } = useToast();
   const { user } = useAuth();
   const isMobile = useIsMobile();
   const loadedRemoteFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setArchiveYears(null);
+    setArchiveYearsError(false);
+    if (!user?.id) return () => { active = false; };
+    void loadArchivedNotificationsForSync(user.id).then(items => {
+      if (!active) return;
+      const years = [...new Set(items.map(item => Number(item.metadata?.archive_year) || getNotificationArchiveYear(item)))].sort((a, b) => b - a);
+      setArchiveYears(years);
+    }).catch(() => {
+      if (active) setArchiveYearsError(true);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
+
+  const effectiveArchiveYear = archiveYears?.includes(archiveExportYear)
+    ? archiveExportYear
+    : archiveYears?.includes(new Date().getFullYear())
+      ? new Date().getFullYear()
+      : archiveYears?.[0];
 
   useEffect(() => {
     if (!user) {
@@ -301,19 +325,24 @@ export const CloudStorageSettings = () => {
       return;
     }
 
+    if (effectiveArchiveYear == null) {
+      toast({ title: 'Нет доступного года ZIP-архива', description: 'Проверьте наличие архивных PDF и подключение к сети.', variant: 'destructive' });
+      return;
+    }
+
     setSyncingConnectionId(connection.id);
     try {
       // The archive helper reads connection details from local storage. Keep it in
       // sync with fields that may have just been edited before the button click.
       saveCloudConnections(connections);
       const archived = await loadArchivedNotificationsForSync(user.id);
-      const result = await syncNotificationArchivesToCloud(archived, connection.id, undefined, undefined, archiveExportYear);
+      const result = await syncNotificationArchivesToCloud(archived, connection.id, undefined, undefined, effectiveArchiveYear);
       if (result.errors.length > 0) throw new Error(result.errors.join('\n'));
 
       toast({
         title: result.uploaded > 0 ? 'ZIP-архивы синхронизированы' : 'Синхронизация пропущена',
         description: result.uploaded > 0
-          ? `Загружено ZIP-файлов за ${archiveExportYear} год: ${result.uploaded}`
+          ? `Загружено ZIP-файлов за ${effectiveArchiveYear} год: ${result.uploaded}`
           : ('skipReason' in result ? result.skipReason : 'Нет подключённого облачного хранилища.'),
       });
     } catch (error) {
@@ -338,19 +367,19 @@ export const CloudStorageSettings = () => {
       <div className="rounded-xl border border-primary/25 bg-primary/5 p-4">
         <label className="block space-y-2">
           <span className="text-sm font-semibold">Год ZIP-архива</span>
-          <Select value={String(archiveExportYear)} onValueChange={(value) => void saveArchiveYear(value)}>
+          <Select value={effectiveArchiveYear == null ? '' : String(effectiveArchiveYear)} onValueChange={(value) => void saveArchiveYear(value)} disabled={!archiveYears?.length}>
             <SelectTrigger className="max-w-xs bg-background">
-              <SelectValue />
+              <SelectValue placeholder={archiveYearsError ? 'Не удалось загрузить годы' : archiveYears === null ? 'Загрузка…' : 'Нет архивных PDF'} />
             </SelectTrigger>
             <SelectContent>
-              {Array.from({ length: 16 }, (_, index) => new Date().getFullYear() - 10 + index).map(year => (
+              {(archiveYears || []).map(year => (
                 <SelectItem key={year} value={String(year)}>{year}</SelectItem>
               ))}
             </SelectContent>
           </Select>
         </label>
         <p className="mt-2 text-xs text-muted-foreground">
-          По умолчанию ZIP скачивается за выбранный год. В новом году автоматически выбран текущий год, например 2027.
+          Показаны только годы, за которые есть архивные PDF. Если сохранённый год недоступен, выбран текущий год или последний год с файлами.
         </p>
       </div>
 
@@ -455,7 +484,7 @@ export const CloudStorageSettings = () => {
               variant="outline"
               size="icon"
               onClick={() => void syncZipArchives(connection)}
-              disabled={!connection.enabled || syncingConnectionId === connection.id}
+              disabled={!connection.enabled || syncingConnectionId === connection.id || effectiveArchiveYear == null}
               aria-label="Синхронизировать ZIP-архивы"
               title="Синхронизировать ZIP-архивы"
             >
