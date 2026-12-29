@@ -666,9 +666,9 @@ const PublicTransactions = () => {
   };
 
   const confirmSettingsAccess = () => {
-    const name = formatPersonName(settingsPersonNameDraft);
-    if (name.split(' ').filter(Boolean).length < 2) {
-      toast({ title: 'Введите имя и фамилию', variant: 'destructive' });
+    const name = formatPersonName(settingsPersonNameDraft).trim();
+    if (name.split(/\s+/).filter(Boolean).length !== 2) {
+      toast({ title: 'Введите ровно два слова: имя и фамилию', variant: 'destructive' });
       return;
     }
     setSettingsPersonName(name);
@@ -1301,7 +1301,7 @@ const PublicTransactions = () => {
         <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Вход в таблицу транзакций</DialogTitle>
-            <DialogDescription>Введите имя и фамилию. Последний ввод сохранится на этом устройстве.</DialogDescription>
+            <DialogDescription>Введите два слова: имя и фамилию. Регистр букв не имеет значения. Последний ввод сохранится на этом устройстве.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <Input
