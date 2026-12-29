@@ -18,6 +18,12 @@ const recoverFromStaleChunk = () => {
   window.location.replace(url.toString());
 };
 
+// Vite reports failed lazy imports here before React handles the rejection.
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  recoverFromStaleChunk();
+});
+
 window.addEventListener("unhandledrejection", (event) => {
   const message = String(event.reason?.message || event.reason || "");
   if (/dynamically imported module|importing a module script|loading chunk/i.test(message)) {

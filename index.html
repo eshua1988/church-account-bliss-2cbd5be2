@@ -108,6 +108,23 @@
 
   <body>
     <div id="root"></div>
+    <script>
+      // The entry module can also disappear after a deployment, before the
+      // application has had a chance to register its own recovery handlers.
+      window.addEventListener('error', function (event) {
+        var target = event.target;
+        if (!(target instanceof HTMLScriptElement) || !target.src.includes('/assets/')) return;
+        var key = 'church-finances:chunk-recovery-at';
+        var now = Date.now();
+        try {
+          if (now - Number(sessionStorage.getItem(key) || 0) < 15000) return;
+          sessionStorage.setItem(key, String(now));
+        } catch (_) { return; }
+        var url = new URL(window.location.href);
+        url.searchParams.set('app-update', String(now));
+        window.location.replace(url.toString());
+      }, true);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
