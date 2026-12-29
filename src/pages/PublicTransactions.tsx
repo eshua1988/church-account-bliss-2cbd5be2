@@ -107,7 +107,7 @@ const PublicTransactions = () => {
     };
   }, [token]);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -159,9 +159,6 @@ const PublicTransactions = () => {
   const [isSavingRegistrationSource, setIsSavingRegistrationSource] = useState(false);
   const [reconcilingSourceId, setReconcilingSourceId] = useState<string | null>(null);
   const sheetLoadTimeoutRef = useRef<number | undefined>(undefined);
-  const [hasMore, setHasMore] = useState(false);
-  const nextCursorRef = useRef<PublicTransactionsResponse['nextCursor']>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -180,15 +177,14 @@ const PublicTransactions = () => {
   useEffect(() => {
     if (!token) return;
     const settingsNameKey = `public-transactions-settings-name:${token}`;
-    // Names are private to the open application session. Remove the old
-    // persistent value so another person cannot inherit this session later.
-    localStorage.removeItem(settingsNameKey);
-    const savedName = sessionStorage.getItem(settingsNameKey) || '';
-    setSettingsPersonName(savedName);
+    let savedName = '';
+    try { savedName = localStorage.getItem(settingsNameKey) || sessionStorage.getItem(settingsNameKey) || ''; } catch { /* Storage is optional. */ }
+    setSettingsPersonName('');
     setSettingsPersonNameDraft(savedName);
+    setShowSettingsAccess(true);
   }, [token]);
 
-  const loadData = useCallback(async (showLoader = true, append = false) => {
+  const loadData = useCallback(async (showLoader = true) => {
       if (showLoader) setLoading(true);
       if (!token) {
         setError('Неправильная ссылка');
@@ -198,12 +194,12 @@ const PublicTransactions = () => {
 
       try {
         const cacheKey = `public-transactions:${token}:${settingsPersonName || 'visitor'}`;
-        const cached = !append ? readPublicLinkCache<PublicTransactionsResponse>(cacheKey) : null;
+        const cached = readPublicLinkCache<PublicTransactionsResponse>(cacheKey);
         let data = cached;
         if (!data) {
           const { data: responseData, error: functionError } = await invokePublicFunction<PublicTransactionsResponse>(
             'public-transactions',
-            { body: { token, cursor: append ? nextCursorRef.current : undefined, requesterName: settingsPersonName } },
+            { body: { token, requesterName: settingsPersonName } },
           );
           if (functionError) {
             console.error('Public transactions function error:', functionError);
@@ -212,13 +208,30 @@ const PublicTransactions = () => {
           data = responseData;
         }
 
-        if (!cached && !append && data?.valid) writePublicLinkCache(cacheKey, data, 5 * 60 * 1000);
         if (!data?.valid) {
           console.warn('Public transactions link rejected:', data?.error);
           setError('Ссылка не найдена или неактивна');
           setLoading(false);
           return;
         }
+
+        const transactions = [...(data.transactions || [])];
+        let nextPage = data;
+        const seenCursors = new Set<string>();
+        while (nextPage.hasMore) {
+          const cursor = nextPage.nextCursor;
+          const cursorKey = JSON.stringify(cursor);
+          if (!cursor || seenCursors.has(cursorKey)) throw new Error('Не удалось загрузить все транзакции');
+          seenCursors.add(cursorKey);
+          const { data: page, error: pageError } = await invokePublicFunction<PublicTransactionsResponse>(
+            'public-transactions', { body: { token, cursor, requesterName: settingsPersonName } },
+          );
+          if (pageError || !page?.valid) throw pageError || new Error(page?.error || 'Не удалось загрузить транзакции');
+          transactions.push(...(page.transactions || []));
+          nextPage = page;
+        }
+        data = { ...data, transactions, hasMore: false, nextCursor: null };
+        if (!cached || cached.hasMore) writePublicLinkCache(cacheKey, data, 5 * 60 * 1000);
 
         setCategories(data.categories || []);
         setOtherRuleSearchTerms({
@@ -229,14 +242,14 @@ const PublicTransactions = () => {
           income: data.pendingRuleSearchTerms?.income || [],
           expense: data.pendingRuleSearchTerms?.expense || [],
         });
-        setAllTransactions(current => append ? [...current, ...(data.transactions || [])] : (data.transactions || []));
-        if (!append && data.sheetsSettings) {
+        setAllTransactions(data.transactions || []);
+        if (data.sheetsSettings) {
           setSpreadsheetId(data.sheetsSettings.spreadsheetId || '');
           setSheetName(data.sheetsSettings.sheetName || '');
           setSheetRange(data.sheetsSettings.sheetRange || 'A:Z');
         }
-        if (!append) setRegistrationSources(data.registrationSources || []);
-        if (!append) {
+        setRegistrationSources(data.registrationSources || []);
+        {
           const sources = data.exportSources || [];
           setExportSources(sources);
           // A saved destination must be usable immediately after a reload.
@@ -245,8 +258,6 @@ const PublicTransactions = () => {
             sources.some(source => source.id === current) ? current : (sources[0]?.id || ''),
           );
         }
-        setHasMore(Boolean(data.hasMore));
-        nextCursorRef.current = data.nextCursor || null;
         /*
         // Get shared link and owner user ID
         const { data: linkData, error: linkError } = await supabase
@@ -310,13 +321,12 @@ const PublicTransactions = () => {
         return null;
       } finally {
         setLoading(false);
-        setLoadingMore(false);
       }
   }, [token, settingsPersonName]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (settingsPersonName) void loadData();
+  }, [loadData, settingsPersonName]);
 
   const handleBankSync = async (keyword = '') => {
     setIsBankSyncing(true);
@@ -662,10 +672,13 @@ const PublicTransactions = () => {
       return;
     }
     setSettingsPersonName(name);
-    if (token) sessionStorage.setItem(`public-transactions-settings-name:${token}`, name);
+    if (token) {
+      try {
+        localStorage.setItem(`public-transactions-settings-name:${token}`, name);
+        sessionStorage.setItem(`public-transactions-settings-name:${token}`, name);
+      } catch { /* Continue even if storage is unavailable. */ }
+    }
     setShowSettingsAccess(false);
-    setShowSettings(true);
-    void loadData(false);
   };
 
   const rowsForSourceKeyword = (keyword: string) => {
@@ -1276,21 +1289,6 @@ const PublicTransactions = () => {
             </div>
           )}
 
-          {hasMore && (
-            <div className="mt-4 flex justify-center">
-              <Button
-                variant="outline"
-                disabled={loadingMore}
-                onClick={() => {
-                  setLoadingMore(true);
-                  void loadData(false, true);
-                }}
-              >
-                {loadingMore ? 'Загрузка…' : 'Показать ещё 500'}
-              </Button>
-            </div>
-          )}
-
           {/* Footer info */}
           {hasActiveFilters && (
             <div className="mt-6 text-center text-xs text-muted-foreground">
@@ -1299,11 +1297,11 @@ const PublicTransactions = () => {
           )}
         </div>
       </div>
-      <Dialog open={showSettingsAccess} onOpenChange={setShowSettingsAccess}>
-        <DialogContent className="sm:max-w-sm">
+      <Dialog open={showSettingsAccess} onOpenChange={open => { if (settingsPersonName) setShowSettingsAccess(open); }}>
+        <DialogContent className="sm:max-w-sm" onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
           <DialogHeader>
-            <DialogTitle>Доступ к настройкам</DialogTitle>
-            <DialogDescription>Введите имя и фамилию. Доступ сохранится только до закрытия приложения.</DialogDescription>
+            <DialogTitle>Вход в таблицу транзакций</DialogTitle>
+            <DialogDescription>Введите имя и фамилию. Последний ввод сохранится на этом устройстве.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <Input
@@ -1319,7 +1317,7 @@ const PublicTransactions = () => {
               placeholder="Имя и фамилия"
               autoFocus
             />
-            <Button type="button" className="w-full" onClick={confirmSettingsAccess}>Открыть настройки</Button>
+            <Button type="button" className="w-full" onClick={confirmSettingsAccess}>Открыть таблицу</Button>
           </div>
         </DialogContent>
       </Dialog>
