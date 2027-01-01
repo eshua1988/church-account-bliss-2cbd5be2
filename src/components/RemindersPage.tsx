@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useState } from "react";
+import { ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   Bell,
   CalendarDays,
@@ -118,6 +118,7 @@ export const RemindersPage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [closingId, setClosingId] = useState<string | null>(null);
+  const autoClosingIds = useRef(new Set<string>());
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<Reminder | null>(null);
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
@@ -138,6 +139,7 @@ export const RemindersPage = () => {
   const [reminderTime, setReminderTime] = useState("09:00");
   const [repeat, setRepeat] = useState<Repeat>("once");
   const [pdfStartDate, setPdfStartDate] = useState(today());
+  const [pdfEndDate, setPdfEndDate] = useState("");
   const [pdfRepeat, setPdfRepeat] = useState<Repeat>("monthly");
   const [reminderToClose, setReminderToClose] = useState<Reminder | null>(null);
   const [paymentEndDate, setPaymentEndDate] = useState(today());
@@ -263,6 +265,7 @@ export const RemindersPage = () => {
     currency: "PLN" | "EUR" | "USD",
     startedOn?: string,
     endedOn?: string,
+    destinationPath = pdfPath,
   ) => {
     if (!user) throw new Error("Необходимо войти в аккаунт");
     const originalPdf = await downloadProtectedPayoutPdf(pdfPath, user.id);
@@ -330,7 +333,7 @@ export const RemindersPage = () => {
       maxWidth: 180 * mmX,
     });
     await uploadProtectedPayoutPdf(
-      pdfPath,
+      destinationPath,
       user.id,
       new Blob([(await pdfDoc.save()) as BlobPart], {
         type: "application/pdf",
@@ -393,6 +396,7 @@ export const RemindersPage = () => {
     setPaymentAmount("");
     setPaymentCurrency("PLN");
     setPdfStartDate(today());
+    setPdfEndDate("");
     setPdfRepeat("monthly");
   };
 
@@ -406,6 +410,7 @@ export const RemindersPage = () => {
     resetForm();
     setIsArchivePdfReminder(true);
     setPdfStartDate(today());
+    setPdfEndDate("");
     setPdfRepeat("monthly");
     setOpen(true);
     const { data, error } = await (supabase as any)
@@ -481,6 +486,7 @@ export const RemindersPage = () => {
       recurringPdf?.amount !== undefined ? String(recurringPdf.amount) : "",
     );
     setPdfStartDate(String(recurringPdf?.payment_start_date || today()));
+    setPdfEndDate(String(recurringPdf?.payment_end_date || ""));
     const savedPaymentRepeat = String(
       recurringPdf?.payment_repeat || "monthly",
     );
@@ -542,6 +548,10 @@ export const RemindersPage = () => {
         description: "Для постоянной выплаты нужен документ из PDF-архива.",
         variant: "destructive",
       });
+      return;
+    }
+    if (isArchivePdfReminder && (!pdfStartDate || (pdfEndDate && pdfEndDate < pdfStartDate))) {
+      toast({ title: "Проверьте период выплат", description: "Дата окончания не может быть раньше даты начала.", variant: "destructive" });
       return;
     }
     const parsedPaymentAmount = Number(paymentAmount.replace(",", "."));
@@ -629,6 +639,7 @@ export const RemindersPage = () => {
               source_pdf_path: archivedPdf.path,
               source_entry_id: archivedPdf.id,
               payment_start_date: pdfStartDate,
+              payment_end_date: pdfEndDate || null,
               payment_repeat: pdfRepeat,
             }
           : null,
@@ -740,6 +751,11 @@ export const RemindersPage = () => {
     const pdfPath = String(
       recurringPdf?.source_pdf_path || archiveAttachment?.path || "",
     );
+    const startedOn = String(recurringPdf?.payment_start_date || "");
+    if (!endedOn || endedOn > today() || (startedOn && endedOn < startedOn)) {
+      toast({ title: "Проверьте дату окончания", description: "Дата должна быть не раньше начала выплат и не позднее сегодняшнего дня.", variant: "destructive" });
+      return;
+    }
     if (!pdfPath) {
       toast({
         title: "PDF не найден",
@@ -753,54 +769,51 @@ export const RemindersPage = () => {
       const sourceEntryId = String(recurringPdf?.source_entry_id || "");
       const { data: entry, error: entryError } = await (supabase as any)
         .from("pdf_archive_entries")
-        .select("currency")
+        .select("currency, source_notification_id")
         .eq("id", sourceEntryId)
         .single();
       if (entryError || !entry)
         throw entryError || new Error("Исходная PDF-транзакция не найдена");
-      // Amount is always the sum of entered recurring payments.  Amount that
-      // happened to be printed in the original PDF is deliberately excluded.
-      const { error: deleteFutureError } = await (supabase as any)
-        .from("recurring_pdf_payment_occurrences")
-        .delete()
-        .eq("reminder_id", reminder.id)
-        .gt("scheduled_for", endedOn);
-      if (deleteFutureError) throw deleteFutureError;
-      const { data: occurrences, error: occurrencesError } = await (
-        supabase as any
-      )
-        .from("recurring_pdf_payment_occurrences")
-        .select("amount")
-        .eq("reminder_id", reminder.id);
-      if (occurrencesError) throw occurrencesError;
-      const paymentTotal = (occurrences || []).reduce(
-        (total: number, occurrence: any) =>
-          total + Number(occurrence.amount || 0),
-        0,
-      );
-      const { error: totalUpdateError } = await (supabase as any)
-        .from("pdf_archive_entries")
-        .update({ amount: paymentTotal })
-        .eq("id", sourceEntryId)
-        .eq("user_id", user.id);
-      if (totalUpdateError) throw totalUpdateError;
+      const { data: calculatedTotal, error: totalError } = await (supabase as any)
+        .rpc("finalize_pdf_payment_total", { p_reminder_id: reminder.id, p_end: endedOn });
+      if (totalError) throw totalError;
+      const paymentTotal = Number(calculatedTotal);
+      if (!Number.isFinite(paymentTotal)) throw new Error("Не удалось рассчитать итог выплат");
       const currency = String(
         entry.currency || recurringPdf?.currency || "PLN",
       ).toUpperCase();
       if (!["PLN", "EUR", "USD"].includes(currency))
         throw new Error("Неподдерживаемая валюта PDF-выплаты");
-      const startedOn = String(recurringPdf?.payment_start_date || "");
+      const finalPdfPath = pdfPath.replace(/\.pdf$/i, "") + `-total-${reminder.id}.pdf`;
       await writePdfPayoutTotal(
         pdfPath,
         paymentTotal,
         currency as "PLN" | "EUR" | "USD",
         startedOn,
         endedOn,
+        finalPdfPath,
       );
+      const { error: archivePathError } = await (supabase as any).from("pdf_archive_entries")
+        .update({ source_pdf_path: finalPdfPath }).eq("id", sourceEntryId).eq("user_id", user!.id);
+      if (archivePathError) throw archivePathError;
+      if (entry.source_notification_id) {
+        const { data: sourceNotification, error: notificationError } = await supabase.from("notifications")
+          .select("metadata").eq("id", entry.source_notification_id).eq("user_id", user!.id).maybeSingle();
+        if (notificationError) throw notificationError;
+        const metadata = sourceNotification?.metadata as Record<string, unknown> | null;
+        if (metadata?.pdf_path === pdfPath) {
+          const { error: updateNotificationError } = await supabase.from("notifications")
+            .update({ metadata: { ...metadata, pdf_path: finalPdfPath } as any })
+            .eq("id", entry.source_notification_id).eq("user_id", user!.id);
+          if (updateNotificationError) throw updateNotificationError;
+        }
+      }
       const { error: closeError } = await remindersTable()
         .update({
           closed_at: new Date().toISOString(),
           next_notification_at: null,
+          recurring_pdf: { ...recurringPdf, source_pdf_path: finalPdfPath, payment_end_date: endedOn },
+          attachments: (reminder.metadata?.attachments || []).map(item => item.source === "archive" && item.path === pdfPath ? { ...item, path: finalPdfPath, name: finalPdfPath.split("/").pop() || item.name } : item),
         })
         .eq("id", reminder.id);
       if (closeError) throw closeError;
@@ -810,6 +823,7 @@ export const RemindersPage = () => {
         description: `Карточка закрыта, в PDF указан период ${startedOn} - ${endedOn}.`,
       });
     } catch (error) {
+      autoClosingIds.current.delete(reminder.id);
       toast({
         title: "Не удалось завершить выплату",
         description: error instanceof Error ? error.message : String(error),
@@ -819,6 +833,16 @@ export const RemindersPage = () => {
       setClosingId(null);
     }
   };
+
+  useEffect(() => {
+    if (!user) return;
+    for (const reminder of reminders) {
+      const end = String(reminder.metadata?.recurring_pdf?.payment_end_date || "");
+      if (!end || end > today() || autoClosingIds.current.has(reminder.id)) continue;
+      autoClosingIds.current.add(reminder.id);
+      void closeRecurringPdfReminder(reminder, end);
+    }
+  }, [reminders, user]);
 
   return (
     <section className="animate-fade-in mx-auto max-w-4xl space-y-5">
@@ -1014,7 +1038,7 @@ export const RemindersPage = () => {
                       htmlFor="pdf-payment-start-date"
                       className="text-sm font-medium"
                     >
-                      Когда
+                      Начало периода выплат
                     </label>
                     <Input
                       id="pdf-payment-start-date"
@@ -1045,10 +1069,11 @@ export const RemindersPage = () => {
                     </select>
                   </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Эта дата станет основной датой PDF и будет началом подсчёта
-                  выплат.
-                </p>
+                <div className="space-y-2">
+                  <label htmlFor="pdf-payment-end-date" className="text-sm font-medium">Конец периода выплат</label>
+                  <Input id="pdf-payment-end-date" type="date" min={pdfStartDate} value={pdfEndDate} onChange={(event) => setPdfEndDate(event.target.value)} />
+                  <p className="text-xs text-muted-foreground">Необязательно. Выплаты учитываются по указанную дату включительно.</p>
+                </div>
                 <div className="space-y-2">
                   <label className="text-sm font-medium">PDF из архива</label>
                   <div className="relative">
