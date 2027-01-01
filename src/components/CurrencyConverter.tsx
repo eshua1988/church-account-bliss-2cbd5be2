@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { ArrowRightLeft, X, Loader2 } from 'lucide-react';
+import { ArrowRightLeft, Loader2 } from 'lucide-react';
+import { format } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -79,22 +80,12 @@ const currencies = [
   { value: 'BYN', label: 'Br', name: 'BYN' },
 ];
 
-// Fallback static rates (relative to USD) — used when API is unavailable
-const staticRates: Record<string, number> = {
-  USD: 1,
-  EUR: 0.92,
-  PLN: 4.0,
-  UAH: 41.5,
-  RUB: 96.0,
-  BYN: 3.27,
-};
-
-const CACHE_KEY = 'currency_rates_cache';
+const CACHE_KEY = 'currency_rates_by_date_v1:';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
-async function fetchLiveRates(): Promise<Record<string, number>> {
+async function fetchLiveRates(date: string): Promise<Record<string, number>> {
   try {
-    const cached = localStorage.getItem(CACHE_KEY);
+    const cached = localStorage.getItem(CACHE_KEY + date);
     if (cached) {
       const { ts, rates } = JSON.parse(cached) as { ts: number; rates: Record<string, number> };
       if (Date.now() - ts < CACHE_TTL_MS) return rates;
@@ -104,11 +95,11 @@ async function fetchLiveRates(): Promise<Record<string, number>> {
   }
 
   // Free CDN API — no key required, updated daily
-  const url =
-    'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json';
+  const url = `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/usd.json`;
   const resp = await fetch(url);
   if (!resp.ok) throw new Error('Network response not ok');
-  const json = await resp.json() as { usd: Record<string, number> };
+  const json = await resp.json() as { date?: string; usd?: Record<string, number> };
+  if (json.date !== date || !json.usd) throw new Error('Rates unavailable for selected date');
 
   const needed = ['eur', 'pln', 'uah', 'rub', 'byn'];
   const rates: Record<string, number> = { USD: 1 };
@@ -117,7 +108,7 @@ async function fetchLiveRates(): Promise<Record<string, number>> {
   }
 
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), rates }));
+    localStorage.setItem(CACHE_KEY + date, JSON.stringify({ ts: Date.now(), rates }));
   } catch {
     /* ignore storage errors */
   }
@@ -132,6 +123,7 @@ interface CurrencyConverterProps {
   currentAmount: string;
   currentCurrency: string;
   language: Language | string;
+  date: Date;
 }
 
 export const CurrencyConverter = ({
@@ -141,6 +133,7 @@ export const CurrencyConverter = ({
   currentAmount,
   currentCurrency,
   language,
+  date,
 }: CurrencyConverterProps) => {
   const lang = (language in translations ? language : 'en') as Language;
   const t = translations[lang];
@@ -151,33 +144,36 @@ export const CurrencyConverter = ({
   const [result, setResult] = useState('');
   const [loading, setLoading] = useState(false);
   const [ratesError, setRatesError] = useState(false);
-  const [rates, setRates] = useState<Record<string, number>>(staticRates);
+  const [rates, setRates] = useState<Record<string, number>>({});
+  const rateDate = format(date, 'yyyy-MM-dd');
 
   // Initialize with opposite currencies + fetch live rates
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     setToCurrency(currentCurrency);
     setFromCurrency(currentCurrency === 'PLN' ? 'EUR' : (currentCurrency === 'EUR' ? 'USD' : 'EUR'));
     setAmount('');
     setResult('');
     setRatesError(false);
+    setRates({});
     setLoading(true);
-    fetchLiveRates()
+    fetchLiveRates(rateDate)
       .then((liveRates) => {
-        setRates({ ...staticRates, ...liveRates });
+        if (active) setRates(liveRates);
       })
       .catch(() => {
-        setRatesError(true);
-        setRates(staticRates);
+        if (active) setRatesError(true);
       })
-      .finally(() => setLoading(false));
-  }, [isOpen, currentCurrency]);
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [isOpen, currentCurrency, rateDate]);
 
   // Calculate result when inputs change
   useEffect(() => {
-    if (amount && fromCurrency && toCurrency && !isNaN(parseFloat(amount))) {
-      const fromRate = rates[fromCurrency] || 1;
-      const toRate = rates[toCurrency] || 1;
+    if (amount && rates[fromCurrency] > 0 && rates[toCurrency] > 0 && !isNaN(parseFloat(amount))) {
+      const fromRate = rates[fromCurrency];
+      const toRate = rates[toCurrency];
       // Convert to USD first, then to target currency
       const usdAmount = parseFloat(amount) / fromRate;
       const convertedAmount = usdAmount * toRate;
@@ -201,8 +197,8 @@ export const CurrencyConverter = ({
   };
 
   const getExchangeRate = () => {
-    const fromRate = rates[fromCurrency] || 1;
-    const toRate = rates[toCurrency] || 1;
+    const fromRate = rates[fromCurrency];
+    const toRate = rates[toCurrency];
     return (toRate / fromRate).toFixed(4);
   };
 
@@ -290,15 +286,13 @@ export const CurrencyConverter = ({
                 </div>
               </div>
 
+              {ratesError && <p className="text-sm text-destructive">{t.error} ({rateDate}).</p>}
+              {!ratesError && Object.keys(rates).length > 0 && (!rates[fromCurrency] || !rates[toCurrency]) && <p className="text-sm text-destructive">{t.error} ({fromCurrency} / {toCurrency}, {rateDate}).</p>}
               {/* Exchange Rate Display */}
               {amount && result && (
                 <div className="text-sm text-muted-foreground text-center py-2 border-t space-y-0.5">
                   <div>{t.rate}: 1 {fromCurrency} = {getExchangeRate()} {toCurrency}</div>
-                  {ratesError ? (
-                    <div className="text-xs text-yellow-500">{t.error} — {t.rate.toLowerCase()} приблизительный</div>
-                  ) : (
-                    <div className="text-xs opacity-60">Курс на сегодня · cdn.jsdelivr.net</div>
-                  )}
+                  <div className="text-xs opacity-60">{rateDate} · cdn.jsdelivr.net</div>
                 </div>
               )}
 
@@ -315,7 +309,7 @@ export const CurrencyConverter = ({
                 <Button
                   type="button"
                   onClick={handleApply}
-                  disabled={!result}
+                  disabled={!result || ratesError || loading}
                   className="flex-1"
                 >
                   {t.apply}

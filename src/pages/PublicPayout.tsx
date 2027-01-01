@@ -936,6 +936,11 @@ const PublicPayout = () => {
 
   const handleInputChange = (field: keyof PayoutFormData, value: string | Date) => {
     if (field === 'amountInWords') return;
+    if (field === 'date' && value instanceof Date && format(value, 'yyyy-MM-dd') !== format(formData.date, 'yyyy-MM-dd') && conversionInfo) {
+      setConversionInfo(null);
+      setFormData(prev => ({ ...prev, date: value, amount: '' }));
+      return;
+    }
     setFormData(prev => ({ ...prev, [field]: field === 'amount' && typeof value === 'string' ? normaliseAmount(value) : value }));
   };
 
@@ -3095,6 +3100,7 @@ const PublicPayout = () => {
                       }}
                       currentAmount={formData.amount}
                       currentCurrency={formData.currency}
+                      date={formData.date}
                       language={language}
                     />
                     

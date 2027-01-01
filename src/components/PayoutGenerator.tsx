@@ -190,6 +190,7 @@ export const PayoutGenerator = () => {
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
   const [imagesOptional, setImagesOptional] = useState(false); // false = images required by default
   const [showConverter, setShowConverter] = useState(false);
+  const [amountWasConverted, setAmountWasConverted] = useState(false);
   
   const [formData, setFormData] = useState<PayoutFormData>({
     date: new Date(),
@@ -226,6 +227,12 @@ export const PayoutGenerator = () => {
 
   const handleInputChange = (field: keyof PayoutFormData, value: string | Date) => {
     if (field === 'amountInWords') return; // Prevent manual editing
+    if (field === 'date' && value instanceof Date && amountWasConverted && format(value, 'yyyy-MM-dd') !== format(formData.date, 'yyyy-MM-dd')) {
+      setAmountWasConverted(false);
+      setFormData(prev => ({ ...prev, date: value, amount: '' }));
+      return;
+    }
+    if (field === 'amount' || field === 'currency') setAmountWasConverted(false);
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
@@ -711,9 +718,11 @@ export const PayoutGenerator = () => {
               onApply={(amount, currency) => {
                 handleInputChange('amount', amount);
                 handleInputChange('currency', currency);
+                setAmountWasConverted(true);
               }}
               currentAmount={formData.amount}
               currentCurrency={formData.currency}
+              date={formData.date}
               language={language}
             />
             
