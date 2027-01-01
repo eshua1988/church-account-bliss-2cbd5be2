@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2, RotateCcw } from 'lucide-react';
+import { Mail, Check, CheckCheck, Trash2, X, Download, Loader2, ImageOff, ImagePlus, Banknote, BellRing, Archive, FolderArchive, FileText, ChevronDown, Building2, Pencil, Copy, Share2, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import JSZip from 'jszip';
 import { useNotifications, Notification } from '@/hooks/useNotifications';
 import { useAuth } from '@/contexts/AuthContext';
@@ -675,6 +675,13 @@ export const NotificationsPage = () => {
   const { toast } = useToast();
   const { categories } = useSupabaseCategories();
 
+  const [searchText, setSearchText] = useState('');
+  const [showSearchFilters, setShowSearchFilters] = useState(false);
+  const [searchDate, setSearchDate] = useState('');
+  const [searchYear, setSearchYear] = useState('all');
+  const [searchDepartment, setSearchDepartment] = useState('all');
+  const [searchCurrency, setSearchCurrency] = useState('all');
+  const [searchFolder, setSearchFolder] = useState('all');
   const [activeTab, setActiveTab] = useState<'all' | 'income' | 'no_photos' | 'extension'>('all');
   const [expandedNotificationYears, setExpandedNotificationYears] = useState<Set<string>>(new Set());
   const [deptMap, setDeptMap] = useState<Record<string, string>>({});
@@ -1877,6 +1884,34 @@ export const NotificationsPage = () => {
   const extensionNotifications = Array.from(
     new Map([...ruleRequests, ...reminderAlerts, ...archivedNotifications].map(notification => [notification.id, notification])).values(),
   ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  // Search works across the inbox and PDF archive, independent of the selected tab.
+  const searchActive = Boolean(searchText.trim() || searchDate || searchYear !== 'all' || searchDepartment !== 'all' || searchCurrency !== 'all' || searchFolder !== 'all');
+  const searchSources: Record<string, Notification[]> = {
+    expense: withPhotos,
+    income: incomeNotifications,
+    no_photos: withoutPhotos,
+    extension: extensionNotifications,
+  };
+  const allSearchNotifications = Array.from(new Map(Object.values(searchSources).flat().map(item => [item.id, item])).values());
+  const departmentOf = (item: Notification) => String(item.metadata?.department_name || deptMap[item.metadata?.transaction_id as string] || '').trim();
+  const currenciesOf = (item: Notification) => {
+    const receipts = Array.isArray(item.metadata?.receipts) ? item.metadata.receipts as Array<Record<string, unknown>> : [];
+    return [item.metadata?.currency, item.metadata?.custom_currency, ...receipts.flatMap(receipt => [receipt.currency, receipt.custom_currency, receipt.display_currency])]
+      .filter(Boolean).map(value => String(value).trim().toUpperCase());
+  };
+  const searchYears = [...new Set(allSearchNotifications.map(item => new Date(item.created_at).getFullYear()).filter(Number.isFinite))].sort((a, b) => b - a);
+  const searchDepartments = [...new Set(allSearchNotifications.map(departmentOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const searchCurrencies = [...new Set(allSearchNotifications.flatMap(currenciesOf))].sort();
+  const searchResults = (searchFolder === 'all' ? allSearchNotifications : searchSources[searchFolder] || []).filter(item => {
+    const date = new Date(item.created_at);
+    if (Number.isNaN(date.getTime())) return false;
+    if (searchDate && format(date, 'yyyy-MM-dd') !== searchDate) return false;
+    if (searchYear !== 'all' && String(date.getFullYear()) !== searchYear) return false;
+    if (searchDepartment !== 'all' && departmentOf(item) !== searchDepartment) return false;
+    if (searchCurrency !== 'all' && !currenciesOf(item).includes(searchCurrency)) return false;
+    const query = searchText.trim().toLocaleLowerCase();
+    return !query || [item.title, item.message, departmentOf(item), JSON.stringify(item.metadata || {})].join(' ').toLocaleLowerCase().includes(query);
+  }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const pushEnabled = pushPermission === 'granted' && hasPushSubscription;
   const pushActionLabel = pushEnabled ? 'Проверить push' : 'Включить push';
   const displayed =
@@ -1889,7 +1924,7 @@ export const NotificationsPage = () => {
         : withoutPhotos;
   const currentYear = new Date().getFullYear();
   const notificationYear = (notification: Notification) => new Date(notification.created_at).getFullYear();
-  const selectableNotifications = activeTab === 'extension' ? [...ruleRequests, ...reminderAlerts] : displayed.filter(notification => {
+  const selectableNotifications = searchActive ? searchResults : activeTab === 'extension' ? [...ruleRequests, ...reminderAlerts] : displayed.filter(notification => {
     const year = notificationYear(notification);
     return year === currentYear || expandedNotificationYears.has(`${activeTab}-${year}`);
   });
@@ -1908,7 +1943,7 @@ export const NotificationsPage = () => {
       return next;
     });
   };
-  const visibleNotifications = activeTab === 'extension'
+  const visibleNotifications = searchActive ? searchResults : activeTab === 'extension'
     ? [...ruleRequests, ...reminderAlerts]
     : selectableNotifications;
   const incomeUnread = incomeNotifications.filter(n => !n.is_read).length;
@@ -2125,6 +2160,26 @@ export const NotificationsPage = () => {
         </div>
       </div>
 
+      <div className="mb-4 space-y-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Поиск уведомлений..." aria-label="Поиск уведомлений" className="pl-9 pr-12" />
+          <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full" onClick={() => setShowSearchFilters(value => !value)} aria-label="Фильтры поиска" aria-expanded={showSearchFilters}>
+            <SlidersHorizontal className="h-4 w-4" />
+          </Button>
+        </div>
+        {showSearchFilters && <div className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="space-y-1"><Label htmlFor="notification-search-date">Дата уведомления</Label><Input id="notification-search-date" type="date" value={searchDate} onChange={event => setSearchDate(event.target.value)} /></div>
+          <div className="space-y-1"><Label>Год</Label><Select value={searchYear} onValueChange={setSearchYear}><SelectTrigger aria-label="Год"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все годы</SelectItem>{searchYears.map(year => <SelectItem key={year} value={String(year)}>{year}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-1"><Label>Отдел</Label><Select value={searchDepartment} onValueChange={setSearchDepartment}><SelectTrigger aria-label="Отдел"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все отделы</SelectItem>{searchDepartments.map(department => <SelectItem key={department} value={department}>{department}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-1"><Label>Валюта</Label><Select value={searchCurrency} onValueChange={setSearchCurrency}><SelectTrigger aria-label="Валюта"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все валюты</SelectItem>{searchCurrencies.map(currency => <SelectItem key={currency} value={currency}>{currency}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-1"><Label>Папка</Label><Select value={searchFolder} onValueChange={setSearchFolder}><SelectTrigger aria-label="Папка"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все папки</SelectItem><SelectItem value="expense">Расходы</SelectItem><SelectItem value="income">Доходы</SelectItem><SelectItem value="no_photos">Без вложений</SelectItem><SelectItem value="extension">Расширение и архив</SelectItem></SelectContent></Select></div>
+          <Button type="button" variant="ghost" size="sm" className="sm:col-span-2 lg:col-span-5 justify-self-start" onClick={() => { setSearchText(''); setSearchDate(''); setSearchYear('all'); setSearchDepartment('all'); setSearchCurrency('all'); setSearchFolder('all'); }}>Сбросить поиск</Button>
+        </div>}
+      </div>
+
+      {searchActive && <p className="mb-3 text-sm text-muted-foreground">Найдено уведомлений: {searchResults.length}</p>}
+
       {/* Tabs */}
       <div className="mb-5 flex max-w-full gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border">
         <button
@@ -2214,7 +2269,9 @@ export const NotificationsPage = () => {
         <div className="p-12 text-center text-muted-foreground">
           Загрузка...
         </div>
-      ) : displayed.length === 0 && !(activeTab === 'extension' && extensionNotifications.length > 0) ? (
+      ) : searchActive && searchResults.length === 0 ? (
+        <div className="p-12 text-center text-muted-foreground">По вашему запросу уведомления не найдены</div>
+      ) : !searchActive && displayed.length === 0 && !(activeTab === 'extension' && extensionNotifications.length > 0) ? (
         <div className="p-12 text-center text-muted-foreground">
           <Mail className="h-16 w-16 mx-auto mb-4 opacity-30" />
           {activeTab === 'all' ? (
@@ -2243,7 +2300,7 @@ export const NotificationsPage = () => {
         </div>
       ) : (
         <div className="min-w-0 max-w-full space-y-3 overflow-x-hidden touch-pan-y" aria-label="Список уведомлений">
-          {activeTab === 'extension' && selectedArchiveNotifications.length > 0 && (
+          {!searchActive && activeTab === 'extension' && selectedArchiveNotifications.length > 0 && (
             <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/5 p-3 shadow-lg">
               <span className="mr-1 text-sm font-medium">Выбрано PDF: {selectedArchiveNotifications.length}</span>
               <Button variant="outline" size="sm" className="gap-1.5" onClick={handleCopySelectedArchive}>
@@ -2261,7 +2318,7 @@ export const NotificationsPage = () => {
               <Button variant="ghost" size="sm" onClick={() => setSelectedArchiveIds(new Set())}>Снять выбор</Button>
             </div>
           )}
-          {activeTab === 'extension' && [...new Set(Object.keys(archiveGroups).map(key => key.split('-')[0]))].sort((a, b) => Number(b) - Number(a)).map(year => {
+          {!searchActive && activeTab === 'extension' && [...new Set(Object.keys(archiveGroups).map(key => key.split('-')[0]))].sort((a, b) => Number(b) - Number(a)).map(year => {
             const yearExpanded = expandedArchiveYears.has(year);
             const yearGroups = Object.entries(archiveGroups).filter(([key]) => key.startsWith(`${year}-`));
             const yearCount = yearGroups.reduce((total, [, items]) => total + items.length, 0);
@@ -2388,7 +2445,7 @@ export const NotificationsPage = () => {
               payoutToken={notification.metadata?.link_token || fallbackToken}
               onApproveRuleRequest={handleApproveRuleRequest}
               onRejectRuleRequest={handleRejectRuleRequest}
-              onArchive={activeTab === 'extension' ? undefined : setArchiveTarget}
+              onArchive={isHiddenInInbox(notification) || (!searchActive && activeTab === 'extension') ? undefined : setArchiveTarget}
               onChangeDepartment={(item) => {
                 setDepartmentTarget(item);
                 setSelectedDepartment(String(item.metadata?.department_name || deptMap[item.metadata?.transaction_id as string] || ''));
@@ -2403,7 +2460,7 @@ export const NotificationsPage = () => {
               onSelectedChange={toggleNotificationSelection}
             />
           ))}
-          {activeTab !== 'extension' && [...new Set(displayed.map(notificationYear))].filter(year => year !== currentYear).sort((a, b) => b - a).map(year => {
+          {!searchActive && activeTab !== 'extension' && [...new Set(displayed.map(notificationYear))].filter(year => year !== currentYear).sort((a, b) => b - a).map(year => {
             const key = `${activeTab}-${year}`;
             const expanded = expandedNotificationYears.has(key);
             return <Button key={key} variant="outline" className="w-full justify-between" onClick={() => setExpandedNotificationYears(previous => {

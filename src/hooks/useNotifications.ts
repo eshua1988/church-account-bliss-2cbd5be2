@@ -303,21 +303,24 @@ export const useNotifications = () => {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', user.id)
-        .neq('type', 'push_subscription')
-        .order('created_at', { ascending: false })
-        .limit(500);
-
-      if (error) throw error;
-
-      // Cast the data to our Notification type, ensuring metadata is correctly typed
-      const typedNotifications: Notification[] = (data || []).map(n => ({
-        ...n,
-        metadata: n.metadata as NotificationMetadata | null,
-      }));
+      const pageSize = 500;
+      const typedNotifications: Notification[] = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('*')
+          .eq('user_id', user.id)
+          .neq('type', 'push_subscription')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        typedNotifications.push(...(data || []).map(n => ({
+          ...n,
+          metadata: n.metadata as NotificationMetadata | null,
+        })));
+        if (!data || data.length < pageSize) break;
+      }
       setNotifications(typedNotifications);
       setUnreadCount(typedNotifications.filter(n => !n.is_read && !n.metadata?.archived_at).length);
     } catch (error) {
