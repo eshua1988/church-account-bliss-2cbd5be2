@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { openPdfUrl } from '@/lib/pdfDownload';
 import { syncPdfArchiveExportsOnly } from '@/components/GoogleSheetsSync';
 import { useAuth } from '@/contexts/AuthContext';
-import { archiveReceiptIdentity, deduplicateArchiveExportEntries, selectProtocolArchiveEntries } from '@/lib/pdfArchiveExport';
+import { archiveReceiptIdentity, selectArchiveEntriesForExport, selectProtocolArchiveEntries } from '@/lib/pdfArchiveExport';
 
 interface PdfArchiveStatisticsProps {
   categories: { id: string; name: string; type: string }[];
@@ -30,31 +30,37 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
   const { user } = useAuth();
   const { entries } = usePdfArchiveEntries();
   const [protocolSources, setProtocolSources] = useState<Array<{ id: string; path: string }>>([]);
+  const [protocolSourcesStatus, setProtocolSourcesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
     if (!user) {
       setProtocolSources([]);
+      setProtocolSourcesStatus('loading');
       return;
     }
     let cancelled = false;
+    setProtocolSourcesStatus('loading');
     void (async () => {
-      const { data, error } = await (supabase as any)
-        .from('reminders')
-        .select('recurring_pdf')
-        .eq('user_id', user.id)
-        .not('recurring_pdf', 'is', null);
-      if (error || cancelled) return;
-      const decisions = (data || []).map((row: any) => row.recurring_pdf || {});
-      setProtocolSources(decisions.map((decision: any) => ({
-        id: String(decision.source_entry_id || ''),
-        path: String(decision.source_pdf_path || ''),
-      })).filter((source: { id: string; path: string }) => source.id || source.path));
+      try {
+        const sources: Array<{ id: string; path: string }> = [];
+        for (let offset = 0; ; offset += 500) {
+          const { data, error } = await (supabase as any).from('reminders')
+            .select('recurring_pdf').eq('user_id', user.id).not('recurring_pdf', 'is', null)
+            .order('id').range(offset, offset + 499);
+          if (error) throw error;
+          const page = data || [];
+          sources.push(...page.map((row: any) => ({ id: String(row.recurring_pdf?.source_entry_id || ''), path: String(row.recurring_pdf?.source_pdf_path || '') }))
+            .filter((source: { id: string; path: string }) => source.id || source.path));
+          if (page.length < 500) break;
+        }
+        if (!cancelled) { setProtocolSources(sources); setProtocolSourcesStatus('ready'); }
+      } catch {
+        if (!cancelled) setProtocolSourcesStatus('error');
+      }
     })();
     return () => { cancelled = true; };
   }, [user]);
-  const distinctEntries = useMemo(() => deduplicateArchiveExportEntries(
-    entries, new Set(protocolSources.map(source => source.id).filter(Boolean)),
-  ), [entries, protocolSources]);
+  const distinctEntries = useMemo(() => selectArchiveEntriesForExport(entries, protocolSources), [entries, protocolSources]);
   const allArchiveTransactions = useMemo<Transaction[]>(() => distinctEntries.map(entry => {
     const date = new Date(entry.document_date);
     const basis = entry.basis || entry.department_name || 'Архивный PDF';
@@ -171,7 +177,7 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/15 text-primary"><Archive className="h-5 w-5" /></div>
       <div className="flex flex-wrap items-baseline gap-x-2"><h2 className="font-semibold">PDF</h2><p className="text-sm text-muted-foreground">— Категории сохранены из документа PDF.</p></div>
     </div>
-    <Tabs defaultValue="balance" className="w-full">
+    {protocolSourcesStatus !== 'ready' ? <div className="rounded-xl border p-4 text-sm text-muted-foreground">{protocolSourcesStatus === 'loading' ? 'Проверяем записи протоколов…' : 'Не удалось проверить записи протоколов. Обновите страницу и проверьте подключение.'}</div> : <Tabs defaultValue="balance" className="w-full">
       <TabsList className="flex-wrap h-auto gap-1 p-1">
         <TabsTrigger value="balance" className="text-xs sm:text-sm">{t('balanceByCurrency')}</TabsTrigger>
         <TabsTrigger value="table" className="text-xs sm:text-sm">{t('transactionsTable')}</TabsTrigger>
@@ -191,6 +197,6 @@ export const PdfArchiveStatistics = ({ categories, getCategoryName, selectedYear
           : <StatisticsTable transactions={protocolTransactions} getCategoryName={getCategoryName} categories={categories} onOpenPdf={openSourcePdf} />}
       </TabsContent>
       <TabsContent value="calculator"><StatisticsTable transactions={archiveTransactions} getCategoryName={getCategoryName} categories={categories} calculatorMode /></TabsContent>
-    </Tabs>
+    </Tabs>}
   </section>;
 };
