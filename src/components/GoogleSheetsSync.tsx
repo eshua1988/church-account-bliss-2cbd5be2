@@ -15,7 +15,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { deduplicateArchiveExportEntries, type ArchiveExportEntry } from '@/lib/pdfArchiveExport';
+import { selectArchiveEntriesForExport, type ArchiveExportEntry, type ProtocolArchiveSource } from '@/lib/pdfArchiveExport';
+import { archiveSnapshot, planPdfArchiveSync, pdfExportConfiguration, type ArchivedFile, type ArchiveSnapshot } from '@/lib/archiveSyncState';
+import { loadArchivedNotificationsForSync } from '@/lib/archiveSyncNotifications';
 
 const DEFAULT_SHEET_RANGE = "A:Z";
 
@@ -112,11 +114,7 @@ const normalizeArchiveDate = (value: unknown, fallback: string) => {
 // accounting rows from notification metadata every time an export runs. The
 // unique notification/receipt key makes this repair idempotent.
 const recoverLegacyPdfArchiveEntries = async (userId: string) => {
-  const { data, error } = await supabase
-    .from('notifications')
-    .select('id, type, user_id, created_at, metadata')
-    .eq('user_id', userId);
-  if (error) throw error;
+  const data = await loadArchivedNotificationsForSync(userId);
 
   const rows = ((data || []) as LegacyPdfNotification[]).flatMap(notification => {
     const metadata = notification.metadata || {};
@@ -155,10 +153,38 @@ const recoverLegacyPdfArchiveEntries = async (userId: string) => {
     });
   });
   if (rows.length === 0) return;
-  const { error: upsertError } = await (supabase as any)
-    .from('pdf_archive_entries')
-    .upsert(rows, { onConflict: 'source_notification_id,receipt_index' });
-  if (upsertError) throw upsertError;
+  for (let offset = 0; offset < rows.length; offset += 300) {
+    const { error: upsertError } = await (supabase as any)
+      .from('pdf_archive_entries')
+      .upsert(rows.slice(offset, offset + 300), { onConflict: 'source_notification_id,receipt_index', ignoreDuplicates: true });
+    if (upsertError) throw upsertError;
+  }
+};
+
+const loadPdfArchiveExportEntries = async (userId: string): Promise<PdfArchiveExportEntry[]> => {
+  const entries: PdfArchiveExportEntry[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await (supabase as any).from('pdf_archive_entries')
+      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path, receipt_index')
+      .eq('user_id', userId).order('id').range(offset, offset + 499);
+    if (error) throw error;
+    const page = (data || []) as PdfArchiveExportEntry[];
+    entries.push(...page);
+    if (page.length < 500) return entries;
+  }
+};
+
+const loadProtocolArchiveSources = async (userId: string): Promise<ProtocolArchiveSource[]> => {
+  const sources: ProtocolArchiveSource[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await (supabase as any).from('reminders')
+      .select('recurring_pdf').eq('user_id', userId).not('recurring_pdf', 'is', null)
+      .order('id').range(offset, offset + 499);
+    if (error) throw error;
+    const page = data || [];
+    sources.push(...page.map((row: any) => ({ id: String(row.recurring_pdf?.source_entry_id || ''), path: String(row.recurring_pdf?.source_pdf_path || '') })));
+    if (page.length < 500) return sources;
+  }
 };
 
 const PRIMARY_CURRENCY_ORDER = ['PLN', 'USD', 'EUR'];
@@ -277,8 +303,8 @@ const buildTransactionExportValues = (
 // A single PDF may contain several receipts. They are stored individually in
 // pdf_archive_entries, so never rebuild this export from only the notification
 // header metadata (which contains just the first receipt for compatibility).
-export const buildPdfArchiveExportRows = (entries: PdfArchiveExportEntry[], target?: SheetExport) =>
-  deduplicateArchiveExportEntries(entries)
+export const buildPdfArchiveExportRows = (entries: PdfArchiveExportEntry[], target?: SheetExport, sources: ProtocolArchiveSource[] = []) =>
+  selectArchiveEntriesForExport(entries, sources)
     .filter(entry => Number.isFinite(Number(entry.amount)) && isInExportPeriod(entry.document_date, target))
     .sort((left, right) => right.document_date.localeCompare(left.document_date))
     .map(entry => {
@@ -298,19 +324,16 @@ export const buildPdfArchiveExportRows = (entries: PdfArchiveExportEntry[], targ
 export const syncPdfArchiveExportsOnly = async () => {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user) throw new Error('Пожалуйста, войдите в систему повторно');
-  const [{ data: targets, error: targetsError }, entriesResult] = await Promise.all([
+  const [{ data: targets, error: targetsError }, entries, sources] = await Promise.all([
     supabase.from('google_sheet_exports' as any)
       .select('id, export_type, spreadsheet_id, sheet_range, period_mode, period_from, period_to')
       .eq('user_id', session.user.id)
       .eq('export_type', 'pdf'),
-    (supabase as any).from('pdf_archive_entries')
-      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
-      .eq('user_id', session.user.id),
+    loadPdfArchiveExportEntries(session.user.id),
+    loadProtocolArchiveSources(session.user.id),
   ]);
   if (targetsError) throw targetsError;
-  if (entriesResult.error) throw entriesResult.error;
   const targetsToSync = (targets || []) as SheetExport[];
-  const entries = (entriesResult.data || []) as PdfArchiveExportEntry[];
   for (const target of targetsToSync) {
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sheets-export`, {
       method: 'POST',
@@ -319,7 +342,7 @@ export const syncPdfArchiveExportsOnly = async () => {
         accessToken: session.access_token,
         action: 'archive_pdf_export',
         exportId: target.id,
-        values: buildPdfArchiveExportRows(entries, target),
+        values: buildPdfArchiveExportRows(entries, target, sources),
       }),
     });
     if (!response.ok) {
@@ -334,10 +357,11 @@ export const syncAllConfiguredGoogleSheetExports = async (
   transactions: ExportSyncTransaction[],
   expenseCategories: ExportSyncCategory[],
   getAllTransactions?: () => Promise<Transaction[]>,
-  onProgress?: (item: { id: string; title: string; status: 'queued' | 'running' | 'success' | 'error'; details: string[] }) => void,
+  onProgress?: (item: { id: string; title: string; status: 'queued' | 'running' | 'success' | 'error' | 'skipped'; details: string[] }) => void,
   exportIds?: string[],
   signal?: AbortSignal,
   activeSession?: { user: { id: string }; access_token: string },
+  pdfCheck?: { notifications: ArchivedFile[] } | { error: string },
 ) => {
   const throwIfAborted = () => {
     if (signal?.aborted) throw new DOMException('Синхронизация отменена', 'AbortError');
@@ -346,19 +370,10 @@ export const syncAllConfiguredGoogleSheetExports = async (
   const session = activeSession || (await supabase.auth.getSession()).data.session;
   if (!session?.user) throw new Error('Пожалуйста, войдите в систему повторно');
 
-  await recoverLegacyPdfArchiveEntries(session.user.id);
-
-  const [{ data: targets, error: targetsError }, allTransactionsResult, archiveEntriesResult] = await Promise.all([
-    supabase.from('google_sheet_exports' as any)
+  const { data: targets, error: targetsError } = await supabase.from('google_sheet_exports' as any)
       .select('id, export_type, spreadsheet_id, sheet_range, period_mode, period_from, period_to')
-      .eq('user_id', session.user.id),
-    getAllTransactions ? getAllTransactions() : Promise.resolve(transactions as Transaction[]),
-    (supabase as any).from('pdf_archive_entries')
-      .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
-      .eq('user_id', session.user.id),
-  ]);
+      .eq('user_id', session.user.id);
   if (targetsError) throw targetsError;
-  if (archiveEntriesResult.error) throw archiveEntriesResult.error;
 
   const savedExports = (targets || []) as SheetExport[];
   // Only exports visible in Settings are run here. Legacy profile fields can
@@ -369,14 +384,16 @@ export const syncAllConfiguredGoogleSheetExports = async (
     : [...savedExports];
   if (exports.length === 0) return { configured: 0, completed: 0, failed: 0, errors: [] as string[] };
 
-  const allTransactions = allTransactionsResult as ExportSyncTransaction[];
-  const archiveEntries = (archiveEntriesResult.data || []) as PdfArchiveExportEntry[];
+  let allTransactionsPromise: Promise<ExportSyncTransaction[]> | null = null;
+  let archiveEntries: PdfArchiveExportEntry[] | null = null;
+  let protocolSources: ProtocolArchiveSource[] | null = null;
+  const currentSnapshot = pdfCheck && 'notifications' in pdfCheck ? archiveSnapshot(pdfCheck.notifications) : null;
   exports.forEach((target, index) => {
     const title = `Google Sheets — ${target.export_type === 'pdf' ? 'PDF-архив' : 'транзакции'}`;
     const location = `${target.spreadsheet_id.slice(0, 12)}… · ${target.sheet_range}`;
     onProgress?.({ id: `sheets-${target.id || index}`, title, status: 'queued', details: [location] });
   });
-  const items: Array<{ id: string; title: string; status: 'success' | 'error'; details: string[] }> = [];
+  const items: Array<{ id: string; title: string; status: 'success' | 'error' | 'skipped'; details: string[] }> = [];
   for (const [index, target] of exports.entries()) {
     throwIfAborted();
     const title = `Google Sheets — ${target.export_type === 'pdf' ? 'PDF-архив' : 'транзакции'}`;
@@ -384,6 +401,43 @@ export const syncAllConfiguredGoogleSheetExports = async (
     const id = `sheets-${target.id || index}`;
     onProgress?.({ id, title, status: 'running', details: [location] });
     try {
+      let config = '';
+      if (target.export_type === 'pdf' && !archiveEntries) {
+        await recoverLegacyPdfArchiveEntries(session.user.id);
+        [archiveEntries, protocolSources] = await Promise.all([
+          loadPdfArchiveExportEntries(session.user.id), loadProtocolArchiveSources(session.user.id),
+        ]);
+      }
+      const pdfValues = target.export_type === 'pdf'
+        ? buildPdfArchiveExportRows(archiveEntries || [], target, protocolSources || []) : null;
+      if (target.export_type === 'pdf' && pdfCheck) {
+        if ('error' in pdfCheck) throw new Error(`Не удалось проверить архив: ${pdfCheck.error}`);
+        if (!currentSnapshot || Object.keys(currentSnapshot).length === 0) {
+          const item = { id, title, status: 'skipped' as const, details: [location, 'В архиве нет PDF-файлов'] };
+          items.push(item); onProgress?.(item); continue;
+        }
+        config = JSON.stringify([pdfExportConfiguration(target), 'protocol-current-v1', pdfValues]);
+        const { data: state, error: stateError } = await (supabase as any).from('pdf_sheet_archive_sync_state')
+          .select('configuration, files').eq('user_id', session.user.id).eq('export_id', target.id).maybeSingle();
+        if (stateError) throw stateError;
+        const checkpoint = state?.files && typeof state.files === 'object'
+          ? { configuration: String(state.configuration), files: state.files as ArchiveSnapshot } : null;
+        const plan = planPdfArchiveSync(currentSnapshot, config, checkpoint);
+        if (!plan.export) {
+          const item = { id, title, status: 'skipped' as const, details: [location, plan.reason || 'Новых архивных PDF-файлов нет'] };
+          items.push(item); onProgress?.(item); continue;
+        }
+      }
+      if (target.export_type === 'transactions' && !allTransactionsPromise) {
+        allTransactionsPromise = getAllTransactions ? getAllTransactions() : Promise.resolve(transactions);
+      }
+      const values = target.export_type === 'transactions'
+        ? buildTransactionExportValues(await allTransactionsPromise!, expenseCategories, target)
+        : pdfValues!;
+      if (target.export_type === 'pdf' && pdfCheck && values.length === 0) {
+        const item = { id, title, status: 'skipped' as const, details: [location, 'Нет данных PDF за выбранный период'] };
+        items.push(item); onProgress?.(item); continue;
+      }
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sheets-export`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
@@ -392,14 +446,18 @@ export const syncAllConfiguredGoogleSheetExports = async (
           accessToken: session.access_token,
           action: target.export_type === 'transactions' ? 'write' : 'archive_pdf_export',
           ...(target.id ? { exportId: target.id } : {}),
-          values: target.export_type === 'transactions'
-            ? buildTransactionExportValues(allTransactions, expenseCategories, target)
-            : buildPdfArchiveExportRows(archiveEntries, target),
+          values,
         }),
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         throw new Error(payload?.error || `Ошибка экспорта ${target.export_type === 'pdf' ? 'PDF' : 'транзакций'} (${response.status})`);
+      }
+      if (target.export_type === 'pdf' && pdfCheck && currentSnapshot) {
+        const { error: saveError } = await (supabase as any).from('pdf_sheet_archive_sync_state').upsert({
+          user_id: session.user.id, export_id: target.id, configuration: config, files: currentSnapshot, updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id,export_id' });
+        if (saveError) throw new Error(`Таблица обновлена, но отметка синхронизации не сохранена: ${saveError.message}`);
       }
       const item = { id, title, status: 'success' as const, details: [location] };
       items.push(item);
@@ -412,7 +470,7 @@ export const syncAllConfiguredGoogleSheetExports = async (
     }
   }
   const errors = items.filter(item => item.status === 'error').flatMap(item => item.details.slice(1));
-  return { configured: exports.length, completed: exports.length - errors.length, failed: errors.length, errors, items };
+  return { configured: exports.length, completed: items.filter(item => item.status === 'success').length, failed: items.filter(item => item.status === 'error').length, errors, items };
 };
 
 export const GoogleSheetsSync = ({ transactions, getAllTransactions, expenseCategories = [] }: GoogleSheetsSyncProps) => {
@@ -652,46 +710,14 @@ export const GoogleSheetsSync = ({ transactions, getAllTransactions, expenseCate
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('Пожалуйста, войдите в систему повторно');
-
-      await recoverLegacyPdfArchiveEntries(user.id);
-
-      const { data: archiveEntries, error } = await (supabase as any)
-        .from('pdf_archive_entries')
-        .select('id, type, amount, currency, department_name, basis, issued_to, document_date, source_notification_id, source_pdf_path')
-        .eq('user_id', user.id);
-      if (error) throw error;
-
-      const entries = (archiveEntries || []) as PdfArchiveExportEntry[];
-      const exportRows = buildPdfArchiveExportRows(entries, target);
-
-      const exportResponse = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sheets-export`, {
-        method: 'POST', headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ accessToken: session.access_token, action: 'archive_pdf_export', exportId: target?.id, values: exportRows }),
-      });
-      if (!exportResponse.ok) {
-        const payload = await exportResponse.json().catch(() => ({}));
-        throw new Error(payload?.error || `Ошибка экспорта PDF (${exportResponse.status})`);
-      }
-      const sourceNotificationIds = [...new Set(entries
-        .filter(entry => isInExportPeriod(entry.document_date, target))
-        .map(entry => entry.source_notification_id)
-        .filter((id): id is string => Boolean(id)))];
-      await Promise.all(sourceNotificationIds.map(async notificationId => {
-        const { data: notification } = await supabase
-          .from('notifications')
-          .select('metadata')
-          .eq('id', notificationId)
-          .maybeSingle();
-        if (!notification) return;
-        await supabase.from('notifications').update({
-          metadata: { ...(notification.metadata || {}), archived_sheet_exported_at: new Date().toISOString() },
-        }).eq('id', notificationId);
-      }));
-
-      toast({
-        title: 'Синхронизация PDF завершена',
-        description: exportRows.length ? `Передано записей: ${exportRows.length}` : 'В архиве пока нет PDF',
-      });
+      if (!target?.id) throw new Error('Экспорт не настроен');
+      const archived = await loadArchivedNotificationsForSync(user.id);
+      const result = await syncAllConfiguredGoogleSheetExports(
+        transactions, expenseCategories, getAllTransactions, undefined, [target.id], undefined, session, { notifications: archived },
+      );
+      if (result.failed) throw new Error(result.errors.join('; '));
+      const item = result.items?.[0];
+      toast({ title: item?.status === 'skipped' ? 'PDF-экспорт пропущен' : 'Синхронизация PDF завершена', description: item?.details[1] });
     } catch (error) {
       console.error('Archived PDF export error:', error);
       toast({

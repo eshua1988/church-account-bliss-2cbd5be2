@@ -32,6 +32,8 @@ const translations: Record<Language, Record<string, string>> = {
     loading: 'Ładowanie kursów...',
     error: 'Błąd ładowania kursów',
     rate: 'Kurs',
+    actualDate: 'Kurs z dnia',
+    nearestDate: 'Najbliższy dostępny kurs z dnia',
   },
   ru: {
     title: 'Конвертировать валюту',
@@ -44,6 +46,8 @@ const translations: Record<Language, Record<string, string>> = {
     loading: 'Загрузка курсов...',
     error: 'Ошибка загрузки курсов',
     rate: 'Курс',
+    actualDate: 'Курс на дату',
+    nearestDate: 'Ближайший доступный курс на дату',
   },
   en: {
     title: 'Convert currency',
@@ -56,6 +60,8 @@ const translations: Record<Language, Record<string, string>> = {
     loading: 'Loading rates...',
     error: 'Failed to load rates',
     rate: 'Rate',
+    actualDate: 'Rate date',
+    nearestDate: 'Nearest available rate date',
   },
   uk: {
     title: 'Конвертувати валюту',
@@ -68,6 +74,8 @@ const translations: Record<Language, Record<string, string>> = {
     loading: 'Завантаження курсів...',
     error: 'Помилка завантаження курсів',
     rate: 'Курс',
+    actualDate: 'Курс на дату',
+    nearestDate: 'Найближчий доступний курс на дату',
   },
 };
 
@@ -97,6 +105,7 @@ async function fetchLiveRates(date: string): Promise<Record<string, number>> {
   // Free CDN API — no key required, updated daily
   const url = `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${date}/v1/currencies/usd.json`;
   const resp = await fetch(url);
+  if (resp.status === 404) throw new RangeError('Rates unavailable for date');
   if (!resp.ok) throw new Error('Network response not ok');
   const json = await resp.json() as { date?: string; usd?: Record<string, number> };
   if (json.date !== date || !json.usd) throw new Error('Rates unavailable for selected date');
@@ -115,6 +124,20 @@ async function fetchLiveRates(date: string): Promise<Record<string, number>> {
 
   return rates;
 }
+
+const fetchNearestRates = async (date: string): Promise<{ date: string; rates: Record<string, number> }> => {
+  const day = new Date(`${date}T00:00:00Z`);
+  // Never substitute a later day's rate. Public holidays can span several days.
+  for (let offset = 0; offset <= 7; offset++) {
+    const candidate = new Date(day.getTime() - offset * 86400000).toISOString().slice(0, 10);
+    try {
+      return { date: candidate, rates: await fetchLiveRates(candidate) };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  throw new Error('No rates found in the preceding seven days');
+};
 
 interface CurrencyConverterProps {
   isOpen: boolean;
@@ -145,6 +168,7 @@ export const CurrencyConverter = ({
   const [loading, setLoading] = useState(false);
   const [ratesError, setRatesError] = useState(false);
   const [rates, setRates] = useState<Record<string, number>>({});
+  const [actualRateDate, setActualRateDate] = useState('');
   const rateDate = format(date, 'yyyy-MM-dd');
 
   // Initialize with opposite currencies + fetch live rates
@@ -157,10 +181,11 @@ export const CurrencyConverter = ({
     setResult('');
     setRatesError(false);
     setRates({});
+    setActualRateDate('');
     setLoading(true);
-    fetchLiveRates(rateDate)
-      .then((liveRates) => {
-        if (active) setRates(liveRates);
+    fetchNearestRates(rateDate)
+      .then((response) => {
+        if (active) { setRates(response.rates); setActualRateDate(response.date); }
       })
       .catch(() => {
         if (active) setRatesError(true);
@@ -288,11 +313,11 @@ export const CurrencyConverter = ({
 
               {ratesError && <p className="text-sm text-destructive">{t.error} ({rateDate}).</p>}
               {!ratesError && Object.keys(rates).length > 0 && (!rates[fromCurrency] || !rates[toCurrency]) && <p className="text-sm text-destructive">{t.error} ({fromCurrency} / {toCurrency}, {rateDate}).</p>}
+              {actualRateDate && <p className="text-xs text-muted-foreground text-center">{actualRateDate === rateDate ? t.actualDate : t.nearestDate}: {actualRateDate} · cdn.jsdelivr.net</p>}
               {/* Exchange Rate Display */}
               {amount && result && (
                 <div className="text-sm text-muted-foreground text-center py-2 border-t space-y-0.5">
                   <div>{t.rate}: 1 {fromCurrency} = {getExchangeRate()} {toCurrency}</div>
-                  <div className="text-xs opacity-60">{rateDate} · cdn.jsdelivr.net</div>
                 </div>
               )}
 

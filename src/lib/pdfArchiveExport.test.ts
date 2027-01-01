@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { deduplicateArchiveExportEntries, selectProtocolArchiveEntries, type ArchiveExportEntry } from './pdfArchiveExport.ts';
+import { deduplicateArchiveExportEntries, selectArchiveEntriesForExport, selectProtocolArchiveEntries, type ArchiveExportEntry } from './pdfArchiveExport.ts';
 
 const entry = (id: string, pdf: string, source: string, amount: number, currency = 'PLN'): ArchiveExportEntry => ({
   id, source_pdf_path: pdf, source_notification_id: source, amount, currency,
@@ -69,4 +69,20 @@ it('deduplicates separately by currency without merging separate PDFs or unlinke
   const result = deduplicateArchiveExportEntries(entries);
   assert.equal(result.filter(item => item.currency === 'PLN').length, 3);
   assert.equal(result.filter(item => item.currency === 'USD').length, 1);
+});
+
+it('exports the current reminder amount once without removing other receipts or payments', () => {
+  const current = { ...entry('current', 'protocol', 'original', 6000), receipt_index: 0 };
+  const stale = { ...current, id: 'stale', source_notification_id: 'recovered', amount: 5000 };
+  const anotherReceipt = { ...stale, id: 'receipt', receipt_index: 1, amount: 200 };
+  const laterPayment = { ...stale, id: 'later', document_date: '2026-02-01', amount: 1000 };
+  const anotherPdf = { ...stale, id: 'other', source_pdf_path: 'another-pdf' };
+  const result = selectArchiveEntriesForExport([stale, current, anotherReceipt, laterPayment, anotherPdf], [{ id: 'current', path: 'protocol' }]);
+  assert.deepEqual(new Set(result.map(item => item.id)), new Set(['current', 'receipt', 'later', 'other']));
+  assert.equal(result.find(item => item.id === 'current')?.amount, 6000);
+});
+
+it('does not discard entries when the reminder source no longer exists', () => {
+  const entries = [entry('one', 'protocol', 'original', 6000), entry('two', 'protocol', 'recovered', 5000)];
+  assert.equal(selectArchiveEntriesForExport(entries, [{ id: 'missing', path: 'protocol' }]).length, 2);
 });
