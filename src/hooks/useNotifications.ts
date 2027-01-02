@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { retryTransientRequest } from '@/lib/retryTransientRequest';
 
 export interface NotificationMetadata {
   transaction_id?: string;
@@ -63,6 +64,11 @@ export const useNotifications = () => {
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied'
   );
   const { user } = useAuth();
+  const userId = user?.id;
+  const currentUserId = useRef(userId);
+  currentUserId.current = userId;
+  const notificationFetch = useRef<{ userId: string; promise: Promise<void> } | null>(null);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const { toast } = useToast();
 
   const savePushSubscription = useCallback(async (subscription: PushSubscription) => {
@@ -294,41 +300,61 @@ export const useNotifications = () => {
       .catch(() => setHasPushSubscription(false));
   }, [user, savePushSubscription]);
 
-  const fetchNotifications = useCallback(async () => {
-    if (!user) {
+  const fetchNotifications = useCallback((): Promise<void> => {
+    if (!userId) {
       setNotifications([]);
       setUnreadCount(0);
+      setNotificationsError(null);
       setIsLoading(false);
-      return;
+      return Promise.resolve();
     }
+    if (notificationFetch.current?.userId === userId) return notificationFetch.current.promise;
 
-    try {
-      const pageSize = 500;
-      const typedNotifications: Notification[] = [];
-      for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabase
-          .from('notifications')
-          .select('*')
-          .eq('user_id', user.id)
-          .neq('type', 'push_subscription')
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: false })
-          .range(offset, offset + pageSize - 1);
-        if (error) throw error;
-        typedNotifications.push(...(data || []).map(n => ({
-          ...n,
-          metadata: n.metadata as NotificationMetadata | null,
-        })));
-        if (!data || data.length < pageSize) break;
+    const promise = (async () => {
+      try {
+        const pageSize = 200;
+        const typedNotifications: Notification[] = [];
+        for (let offset = 0; ; offset += pageSize) {
+          const data = await retryTransientRequest(async () => {
+            const controller = new AbortController();
+            const timer = window.setTimeout(() => controller.abort(), 15000);
+            try {
+              const result = await supabase.from('notifications').select('*')
+                .eq('user_id', userId).neq('type', 'push_subscription')
+                .order('created_at', { ascending: false }).order('id', { ascending: false })
+                .range(offset, offset + pageSize - 1).abortSignal(controller.signal);
+              if (result.error) throw result.error;
+              return (result.data || []) as Notification[];
+            } catch (error) {
+              if (controller.signal.aborted) throw new Error('Notification request timeout');
+              throw error;
+            } finally {
+              window.clearTimeout(timer);
+            }
+          }, () => new Promise(resolve => window.setTimeout(resolve, 750)));
+          if (currentUserId.current !== userId) return;
+          const page = data || [];
+          typedNotifications.push(...page.map(n => ({ ...n, metadata: n.metadata as NotificationMetadata | null })));
+          if (page.length < pageSize) break;
+        }
+        if (currentUserId.current !== userId) return;
+        setNotifications(typedNotifications);
+        setUnreadCount(typedNotifications.filter(n => !n.is_read && !n.metadata?.archived_at).length);
+        setNotificationsError(null);
+      } catch (error) {
+        if (currentUserId.current !== userId) return;
+        console.warn('Не удалось загрузить уведомления:', error);
+        setNotificationsError('Не удалось загрузить уведомления. Проверьте подключение и повторите попытку.');
+      } finally {
+        if (currentUserId.current === userId) setIsLoading(false);
       }
-      setNotifications(typedNotifications);
-      setUnreadCount(typedNotifications.filter(n => !n.is_read && !n.metadata?.archived_at).length);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [user]);
+    })();
+    notificationFetch.current = { userId, promise };
+    void promise.finally(() => {
+      if (notificationFetch.current?.promise === promise) notificationFetch.current = null;
+    });
+    return promise;
+  }, [userId]);
 
   const markAsRead = useCallback(async (notificationId: string) => {
     try {
@@ -566,6 +592,7 @@ export const useNotifications = () => {
     notifications,
     unreadCount,
     isLoading,
+    notificationsError,
     markAsRead,
     markAsUnread,
     markAllAsRead,

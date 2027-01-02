@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Transaction, Currency, TransactionType, TransactionCategory } from '@/types/transaction';
 import { DepartmentRule, findMatchingDepartment } from '@/lib/departmentRules';
 import { loadDashboardData } from '@/lib/dashboardData';
+import { retainEqualSnapshot } from '@/lib/transactionSnapshots';
 
 interface DbTransaction {
   id: string;
@@ -75,12 +76,21 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [totalCount, setTotalCount] = useState(0);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [currencyTotals, setCurrencyTotals] = useState<CurrencyTotal[]>([]);
   const initializedRef = useRef(false);
+  const userId = user?.id;
+  const sessionUserId = session?.user.id;
+  const accessToken = session?.access_token;
 
   const applyDashboardSnapshot = useCallback((data: any, append = false) => {
     const mappedTransactions = ((data?.transactions || []) as DbTransaction[]).map(mapDbToTransaction);
-    setTransactions(current => append ? [...current, ...mappedTransactions] : mappedTransactions);
+    setTransactions(current => {
+      if (append) return [...current, ...mappedTransactions];
+      // Polling often returns the same first page. Keep its identity so consumers
+      // do not reload the complete history or lose their current view.
+      return retainEqualSnapshot(current, mappedTransactions);
+    });
     if (!append) {
       const totals = (data?.currency_totals || []).map((row: any) => ({
         currency: row.currency as Currency,
@@ -97,7 +107,7 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
 
   // Only keep a bounded page in browser memory. Aggregates are calculated by PostgreSQL.
   const fetchTransactions = useCallback(async (append = false, offset = 0, background = false) => {
-    if (!user) {
+    if (!userId) {
       setTransactions([]);
       setTotalCount(0);
       setCurrencyTotals([]);
@@ -115,14 +125,14 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
       // slow browser that auth lock can starve ordinary data reads. The
       // AuthProvider owns one current session and the Supabase client refreshes
       // its token automatically for the actual database request.
-      if (!session?.access_token || session.user.id !== user.id) {
+      if (!accessToken || sessionUserId !== userId) {
         throw new Error('Сеанс входа устарел. Выйдите и войдите в аккаунт снова.');
       }
 
       // Read dashboard data through the Edge Function. On affected devices the
       // browser's direct PostgREST connections stall, while the authenticated
       // Edge Function path remains responsive (as bank sync already does).
-      const data = await loadDashboardData(user.id, session.access_token, { offset: append ? offset : 0, years: selectedYears });
+      const data = await loadDashboardData(userId, accessToken, { offset: append ? offset : 0, years: selectedYears });
       applyDashboardSnapshot(data, append);
     } catch (err) {
       // Realtime fallback retries in the background. Keep a temporary mobile
@@ -134,7 +144,7 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [user, session, applyDashboardSnapshot, selectedYears]);
+  }, [userId, sessionUserId, accessToken, applyDashboardSnapshot, selectedYears]);
 
   const loadMore = useCallback(
     () => fetchTransactions(true, transactions.length),
@@ -142,16 +152,16 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
   );
 
   // Exports must not be limited by the paged list shown in the interface.
-  const getAllTransactions = useCallback(async (): Promise<Transaction[]> => {
-    if (!session?.access_token) return [];
+  const getAllTransactions = useCallback(async (signal?: AbortSignal): Promise<Transaction[]> => {
+    if (!accessToken || !userId || sessionUserId !== userId) throw new Error('Сеанс входа устарел. Войдите в аккаунт снова.');
     const all: Transaction[] = [];
     for (let offset = 0; ; offset += 100) {
-      const data = await loadDashboardData(user?.id || session.user.id, session.access_token, { offset, years: [] });
+      const data = await loadDashboardData(userId, accessToken, { offset, years: [], signal });
       const page = (data.transactions || []) as DbTransaction[];
       all.push(...page.map(mapDbToTransaction));
       if (page.length < 100) return all;
     }
-  }, [session, user?.id]);
+  }, [accessToken, sessionUserId, userId]);
 
   // Realtime keeps active devices in sync. Poll only when its channel cannot
   // connect, rather than continually duplicating successful realtime traffic.
@@ -160,10 +170,11 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
       setLoading(false);
       return;
     }
-    if (!user) return;
+    if (!userId) return;
 
     fetchTransactions();
     let poll: ReturnType<typeof setInterval> | null = null;
+    let realtimeRefresh: ReturnType<typeof setTimeout> | null = null;
 
     const stopPolling = () => {
       if (poll) {
@@ -180,17 +191,21 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
 
     // Unique channel name per user prevents multi-device conflicts
     const channel = supabase
-      .channel(`transactions-${user.id}`)
+      .channel(`transactions-${userId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'transactions',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${userId}`,
         },
         () => {
-          void fetchTransactions(false);
+          if (realtimeRefresh) clearTimeout(realtimeRefresh);
+          realtimeRefresh = setTimeout(() => {
+            setHistoryVersion(version => version + 1);
+            void fetchTransactions(false);
+          }, 500);
         }
       )
       .subscribe((status) => {
@@ -206,8 +221,9 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
     return () => {
       supabase.removeChannel(channel);
       stopPolling();
+      if (realtimeRefresh) clearTimeout(realtimeRefresh);
     };
-  }, [user, fetchTransactions, loadData]);
+  }, [userId, fetchTransactions, loadData]);
 
   const addTransaction = useCallback(async (transaction: Omit<Transaction, 'id' | 'createdAt'>) => {
     if (!user) throw new Error('User not authenticated');
@@ -379,6 +395,7 @@ export const useSupabaseTransactions = (selectedYears: number[] = [], loadData =
     hasMore: transactions.length < totalCount,
     loadMore,
     getAllTransactions,
+    historyVersion,
     availableCurrencies: currencyTotals.map(total => total.currency),
     addTransaction,
     deleteTransaction,

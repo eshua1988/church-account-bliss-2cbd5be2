@@ -130,6 +130,7 @@ const Index = () => {
     error: transactionsError,
     totalCount: transactionCount,
     getAllTransactions,
+    historyVersion,
     availableCurrencies,
     deleteTransaction,
     updateTransaction,
@@ -142,25 +143,35 @@ const Index = () => {
 
   const [bankHistory, setBankHistory] = useState<Transaction[]>([]);
   const [bankHistoryLoading, setBankHistoryLoading] = useState(false);
+  const [bankHistoryReady, setBankHistoryReady] = useState(false);
+  const bankHistoryOwner = useRef<string | null>(null);
   const [bankHistoryError, setBankHistoryError] = useState<string | null>(null);
   const [bankHistoryReload, setBankHistoryReload] = useState(0);
   const [bankView, setBankView] = useState('balance');
 
   // The balance uses its own aggregates; tables need every page to group complete years.
+  const bankHistoryActive = activeTab === 'statistics' && (bankView === 'table' || bankView === 'calculator');
+  const bankHistoryUserId = user?.id;
   useEffect(() => {
-    if (!user || activeTab !== 'statistics' || (bankView !== 'table' && bankView !== 'calculator')) return;
+    if (bankHistoryOwner.current !== bankHistoryUserId) {
+      bankHistoryOwner.current = bankHistoryUserId || null;
+      setBankHistory([]);
+      setBankHistoryReady(false);
+    }
+    if (!bankHistoryUserId || !bankHistoryActive) return;
     let cancelled = false;
+    const controller = new AbortController();
     setBankHistoryLoading(true);
     setBankHistoryError(null);
-    void getAllTransactions().then(items => {
-      if (!cancelled) setBankHistory(items);
+    void getAllTransactions(controller.signal).then(items => {
+      if (!cancelled) { setBankHistory(items); setBankHistoryReady(true); }
     }).catch(error => {
       if (!cancelled) setBankHistoryError(error instanceof Error ? error.message : 'Не удалось загрузить транзакции');
     }).finally(() => {
       if (!cancelled) setBankHistoryLoading(false);
     });
-    return () => { cancelled = true; };
-  }, [user, activeTab, bankView, getAllTransactions, transactions, bankHistoryReload]);
+    return () => { cancelled = true; controller.abort(); };
+  }, [bankHistoryUserId, bankHistoryActive, getAllTransactions, transactions, historyVersion, bankHistoryReload]);
 
   const {
     categories,
@@ -794,7 +805,8 @@ const Index = () => {
                   </TabsList>
                 </div>
                 <TabsContent value="calculator">
-                  {bankHistoryLoading ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : bankHistoryError ? <div className="p-6 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div> : <StatisticsTable
+                  {bankHistoryError && <div className="mb-3 p-3 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div>}
+                  {bankHistoryLoading && !bankHistoryReady ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : !bankHistoryReady && bankHistoryError ? null : <StatisticsTable
                     transactions={bankHistory}
                     groupByYear
                     initialYears={selectedYears}
@@ -807,7 +819,8 @@ const Index = () => {
                 <TabsContent value="table">
                   <div>
                     <div>
-                      {bankHistoryLoading ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : bankHistoryError ? <div className="p-6 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div> : <StatisticsTable
+                      {bankHistoryError && <div className="mb-3 p-3 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div>}
+                  {bankHistoryLoading && !bankHistoryReady ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : !bankHistoryReady && bankHistoryError ? null : <StatisticsTable
                         transactions={bankHistory}
                         groupByYear
                         initialYears={selectedYears}
