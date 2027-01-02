@@ -128,6 +128,7 @@ const Index = () => {
     transactions,
     loading: transactionsLoading,
     error: transactionsError,
+    totalCount: transactionCount,
     getAllTransactions,
     availableCurrencies,
     deleteTransaction,
