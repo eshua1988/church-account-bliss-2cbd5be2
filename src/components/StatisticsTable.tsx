@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Transaction, CURRENCY_NAMES, CURRENCY_SYMBOLS } from '@/types/transaction';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { format, startOfMonth, endOfMonth, subMonths, isWithinInterval, startOfYear, endOfYear } from 'date-fns';
@@ -24,6 +24,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Notification } from '@/hooks/useNotifications';
+import { getTransactionYears, filterTransactionsByYear } from '@/lib/transactionYears';
 
 interface StatisticsTableProps {
   transactions: Transaction[];
@@ -42,6 +43,8 @@ interface StatisticsTableProps {
   onUnlinkNotification?: (transactionId: string) => void;
   onOpenPdf?: (transaction: Transaction) => void;
   calculatorMode?: boolean;
+  groupByYear?: boolean;
+  initialYears?: number[];
 }
 
 type TimeRange = 'all' | 'thisMonth' | 'lastMonth' | 'last3Months' | 'last6Months' | 'thisYear';
@@ -72,7 +75,7 @@ const getSearchWords = (text: string) =>
     .map(word => word.trim())
     .filter(word => word.length >= 2);
 
-export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loadingMore = false, onLoadMore, getCategoryName, onDelete, onDeleteSelected, onUpdate, selectedCurrency, categories = [], notifications = [], onLinkNotification, onUnlinkNotification, onOpenPdf, calculatorMode = false }: StatisticsTableProps) => {
+export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loadingMore = false, onLoadMore, getCategoryName, onDelete, onDeleteSelected, onUpdate, selectedCurrency, categories = [], notifications = [], onLinkNotification, onUnlinkNotification, onOpenPdf, calculatorMode = false, groupByYear = false, initialYears = [] }: StatisticsTableProps) => {
   const { t, getDateLocale } = useTranslation();
   const [timeRange, setTimeRange] = useState<TimeRange>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
@@ -85,6 +88,14 @@ export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loa
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [amountFrom, setAmountFrom] = useState('');
   const [amountTo, setAmountTo] = useState('');
+  const initialYearKey = initialYears.join(',');
+  const [expandedYears, setExpandedYears] = useState<Set<number>>(() => new Set(initialYears.length ? initialYears : [new Date().getFullYear()]));
+  useEffect(() => {
+    if (groupByYear) {
+      setExpandedYears(new Set(initialYearKey ? initialYearKey.split(',').map(Number) : [new Date().getFullYear()]));
+      setSelectedTransactions(new Set());
+    }
+  }, [groupByYear, initialYearKey]);
 
   // Each data source (online or PDF archive) supplies its own transactions,
   // so this list never offers currencies that do not exist in that section.
@@ -109,7 +120,7 @@ export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loa
     );
   }, [categories, getCategoryName]);
 
-  const filteredTransactions = useMemo(() => {
+  const matchingTransactions = useMemo(() => {
     let filtered = transactions;
 
     // Apply currency filter (internal or external)
@@ -219,6 +230,11 @@ export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loa
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [transactions, timeRange, typeFilter, customDateRange, selectedCurrency, categoryFilter, internalCurrencyFilter, searchText, getCategoryName, matchesCategoryFilter, parsedAmountFrom, parsedAmountTo]);
+
+  const yearsWithTransactions = useMemo(() => getTransactionYears(matchingTransactions), [matchingTransactions]);
+  const filteredTransactions = useMemo(() => groupByYear
+    ? filterTransactionsByYear(matchingTransactions, expandedYears)
+    : matchingTransactions, [matchingTransactions, groupByYear, expandedYears]);
 
   // Calculate totals from all transactions (unfiltered by currency) to always show all currency cards
   const totals = useMemo(() => {
@@ -631,6 +647,22 @@ export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loa
         </div>
       </CardHeader>
       <CardContent>
+        {groupByYear && yearsWithTransactions.length > 0 && (
+          <div className="mb-4 flex flex-wrap gap-2" aria-label="Годы транзакций">
+            {yearsWithTransactions.map(year => {
+              const expanded = expandedYears.has(year);
+              const count = matchingTransactions.filter(transaction => new Date(transaction.date).getFullYear() === year).length;
+              return <Button key={year} type="button" variant={expanded ? 'default' : 'outline'} size="sm" aria-expanded={expanded} onClick={() => {
+                setExpandedYears(previous => {
+                  const next = new Set(previous);
+                  if (next.has(year)) next.delete(year); else next.add(year);
+                  return next;
+                });
+                setSelectedTransactions(new Set());
+              }}>{year} ({count}) <ChevronDown className={cn('ml-2 h-4 w-4 transition-transform', expanded && 'rotate-180')} /></Button>;
+            })}
+          </div>
+        )}
 
         {/* Mobile: card list */}
         <div className="sm:hidden space-y-2">
@@ -898,7 +930,7 @@ export const StatisticsTable = ({ transactions, totalCount, hasMore = false, loa
           </table>
         </div>
 
-        {!calculatorMode && totalCount !== undefined && (
+        {!groupByYear && !calculatorMode && totalCount !== undefined && (
           <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-4">
             <p className="text-xs text-muted-foreground">
               Загружено транзакций: {transactions.length.toLocaleString()} из {totalCount.toLocaleString()}

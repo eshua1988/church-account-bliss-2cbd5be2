@@ -127,11 +127,7 @@ const Index = () => {
   const {
     transactions,
     loading: transactionsLoading,
-    loadingMore: transactionsLoadingMore,
     error: transactionsError,
-    totalCount: transactionCount,
-    hasMore: hasMoreTransactions,
-    loadMore: loadMoreTransactions,
     getAllTransactions,
     availableCurrencies,
     deleteTransaction,
@@ -142,6 +138,28 @@ const Index = () => {
     getTransactionsByCategory,
     getMonthlyData,
   } = useSupabaseTransactions(selectedYears);
+
+  const [bankHistory, setBankHistory] = useState<Transaction[]>([]);
+  const [bankHistoryLoading, setBankHistoryLoading] = useState(false);
+  const [bankHistoryError, setBankHistoryError] = useState<string | null>(null);
+  const [bankHistoryReload, setBankHistoryReload] = useState(0);
+  const [bankView, setBankView] = useState('balance');
+
+  // The balance uses its own aggregates; tables need every page to group complete years.
+  useEffect(() => {
+    if (!user || activeTab !== 'statistics' || (bankView !== 'table' && bankView !== 'calculator')) return;
+    let cancelled = false;
+    setBankHistoryLoading(true);
+    setBankHistoryError(null);
+    void getAllTransactions().then(items => {
+      if (!cancelled) setBankHistory(items);
+    }).catch(error => {
+      if (!cancelled) setBankHistoryError(error instanceof Error ? error.message : 'Не удалось загрузить транзакции');
+    }).finally(() => {
+      if (!cancelled) setBankHistoryLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [user, activeTab, bankView, getAllTransactions, transactions, bankHistoryReload]);
 
   const {
     categories,
@@ -766,7 +784,7 @@ const Index = () => {
                   </Button>
                 </div>
               )}
-              <Tabs defaultValue="balance" className="w-full">
+              <Tabs defaultValue="balance" className="w-full" onValueChange={setBankView}>
                 <div className="sticky top-0 z-30 -mx-3 sm:-mx-4 mb-4 px-3 sm:px-4 py-2 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85 border-b border-border/60">
                   <TabsList className="flex-wrap h-auto gap-1 p-1">
                     <TabsTrigger value="balance" className="text-xs sm:text-sm">{t('balanceByCurrency')}</TabsTrigger>
@@ -775,23 +793,23 @@ const Index = () => {
                   </TabsList>
                 </div>
                 <TabsContent value="calculator">
-                  <StatisticsTable
-                    transactions={transactions}
+                  {bankHistoryLoading ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : bankHistoryError ? <div className="p-6 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div> : <StatisticsTable
+                    transactions={bankHistory}
+                    groupByYear
+                    initialYears={selectedYears}
                     getCategoryName={getCategoryName}
                     selectedCurrency={null}
                     categories={categories}
                     calculatorMode
-                  />
+                  />}
                 </TabsContent>
                 <TabsContent value="table">
                   <div>
                     <div>
-                      <StatisticsTable 
-                        transactions={transactions} 
-                        totalCount={transactionCount}
-                        hasMore={hasMoreTransactions}
-                        loadingMore={transactionsLoadingMore}
-                        onLoadMore={loadMoreTransactions}
+                      {bankHistoryLoading ? <p className="p-6 text-center text-muted-foreground">Загрузка транзакций...</p> : bankHistoryError ? <div className="p-6 text-center text-destructive">{bankHistoryError} <Button variant="outline" onClick={() => setBankHistoryReload(value => value + 1)}>Повторить</Button></div> : <StatisticsTable
+                        transactions={bankHistory}
+                        groupByYear
+                        initialYears={selectedYears}
                         getCategoryName={getCategoryName} 
                         onDelete={handleDeleteTransaction}
                         onUpdate={async (id, updates) => {
@@ -805,7 +823,7 @@ const Index = () => {
                         notifications={notifications}
                         onLinkNotification={handleLinkNotification}
                         onUnlinkNotification={handleUnlinkNotification}
-                      />
+                      />}
                     </div>
                   </div>
                 </TabsContent>
